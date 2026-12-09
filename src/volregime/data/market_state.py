@@ -58,7 +58,10 @@ def fetch_market_state(start, end, config_market_state):
             spy_cols['spy_pct_from_ma200'] = (spy_close - ma200) / ma200
 
         if config_market_state.get('spy_adx14', False) or config_market_state.get('spy_atr_ratio', False):
-            prev_close = spy_close.shift(1)
+            # True range must use prices on one scale. High/Low are unadjusted, so the
+            # previous close must be too (Adj Close sits well below them in older years,
+            # which inflated ATR and distorted ADX).
+            prev_close = spy_raw['Close'].shift(1)
             tr = pd.concat([
                 spy_high - spy_low,
                 (spy_high - prev_close).abs(),

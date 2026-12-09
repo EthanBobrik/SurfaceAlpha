@@ -1,0 +1,45 @@
+{
+  "fold": 27,
+  "members": 3,
+  "window": {
+    "train_start": "2008-01-02",
+    "train_end": "2024-08-19",
+    "test_start": "2025-01-22",
+    "test_end": "2025-04-22"
+  },
+  "background": {
+    "n": 256,
+    "last_date": "2024-08-12"
+  },
+  "explained": {
+    "n": 500,
+    "last_date": "2025-04-22",
+    "n_surface": 256
+  },
+  "scale": {
+    "n_test_rows": 881,
+    "forecast_sd": 0.4492311477661133,
+    "anchor_sd": 0.4437653720378876,
+    "correction_sd": 0.025302497670054436,
+    "correction_mean": 0.02787637524306774,
+    "correction_mean_abs": 0.03398019075393677
+  },
+  "anchor": {
+    "rows_with_every_feature": 881,
+    "rows": 881,
+    "level_shift": 0.11403066664934158
+  },
+  "shap": {
+    "output": "rv_residual",
+    "n_samples": 200,
+    "base_value": -0.01405780203640461,
+    "mean_additivity_gap": 0.002431479032151825
+  },
+  "input_block_effect": {
+    "surface": 0.012065947987139225,
+    "returns": 0.006681858096271753,
+    "vol_history": 0.014696430414915085,
+    "market_state": 0.0012961678439751267,
+    "regime": 0.006522828713059425
+  }
+}

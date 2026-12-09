@@ -1,0 +1,299 @@
+{
+  "frozen_at": "2026-12-07T03:06:53",
+  "what": "Claims, folds, inputs and code of the second holdout, fixed before any 2026 forecast is scored.",
+  "claims": {
+    "G1": {
+      "candidate": "har_iv+static",
+      "reference": "har+static",
+      "says": "HAR + 30-day implied vol + level constant has lower QLIKE than HAR + level constant.",
+      "development": {
+        "rows": 20100,
+        "folds": 28,
+        "gain": 0.09192009883245585,
+        "se": 0.020506761105643704,
+        "p": 7.379823057800586e-06,
+        "folds_better": "26/28"
+      },
+      "three_fold_rule_on_development": {
+        "runs": 26,
+        "as_is": {
+          "CONFIRMED": 0.7307692307692307,
+          "CONSISTENT": 0.2692307692307692,
+          "NOT CONFIRMED": 0.0
+        },
+        "if_no_effect": {
+          "CONFIRMED": 0.0,
+          "CONSISTENT": 0.23076923076923078,
+          "NOT CONFIRMED": 0.7692307692307693
+        }
+      }
+    },
+    "G2": {
+      "candidate": "har_iv+static",
+      "reference": "har_iv",
+      "says": "HAR + 30-day implied vol has lower QLIKE with its level constant than without it.",
+      "development": {
+        "rows": 20100,
+        "folds": 28,
+        "gain": 0.05297725132604743,
+        "se": 0.026855999646090763,
+        "p": 0.04853645569784822,
+        "folds_better": "16/28"
+      },
+      "three_fold_rule_on_development": {
+        "runs": 26,
+        "as_is": {
+          "CONFIRMED": 0.11538461538461539,
+          "CONSISTENT": 0.46153846153846156,
+          "NOT CONFIRMED": 0.4230769230769231
+        },
+        "if_no_effect": {
+          "CONFIRMED": 0.0,
+          "CONSISTENT": 0.15384615384615385,
+          "NOT CONFIRMED": 0.8461538461538461
+        }
+      }
+    }
+  },
+  "not_claimed": [
+    "G3 (earnings flags at 5 days): H1 is INCONCLUSIVE, so it is not tested",
+    "the network",
+    "the straddle trade",
+    "anything using volume, open interest or expiries under 14 days"
+  ],
+  "outcomes": {
+    "CONFIRMED": "gain > 0 and |DM statistic| above the fixed-b critical value (20 lags)",
+    "CONSISTENT": "gain > 0 and better in at least 2 of the 3 folds",
+    "NOT CONFIRMED": "anything else"
+  },
+  "calendar": {
+    "market_holidays": [
+      "2025-12-25",
+      "2026-01-01",
+      "2026-01-19",
+      "2026-02-16",
+      "2026-04-03",
+      "2026-05-25",
+      "2026-06-19",
+      "2026-07-03",
+      "2026-09-07",
+      "2026-11-26",
+      "2026-12-25"
+    ],
+    "folds": [
+      [
+        31,
+        "2026-01-23",
+        "2026-04-23"
+      ],
+      [
+        32,
+        "2026-04-24",
+        "2026-07-24"
+      ],
+      [
+        33,
+        "2026-07-27",
+        "2026-10-22"
+      ]
+    ],
+    "rule": "3 back-to-back windows of 63 trading days, the first starting on the first trading day after 2026-01-22",
+    "chains_to": "2026-10-22",
+    "prices_to": "2026-11-20",
+    "checked": "equal to the trading days on disk from 2025-12-17 to 2026-03-19; the first holdout ends 2026-01-22"
+  },
+  "coverage_rule": {
+    "most_symbol_days_missing": 0.05,
+    "smallest_share_of_symbols_on_a_fold_day": 0.5,
+    "fold_days_without_any_row": "left out",
+    "says": "The folds are not scored if a larger share of their symbol-days has no row, or a fold day has rows for a smaller share of the symbols.",
+    "measured_on_the_second_source_days_on_disk": {
+      "from": "2025-12-17",
+      "to": "2026-03-19",
+      "symbol_days": 756,
+      "missing": 12,
+      "share_missing": 0.015873015873015872,
+      "fewest_symbols_on_a_day": 8,
+      "most_rows_in_a_day": 216,
+      "row_limit": 1000
+    }
+  },
+  "pipeline": {
+    "symbols": [
+      "SPY",
+      "GS",
+      "AAPL",
+      "MSFT",
+      "AMZN",
+      "GOOGL",
+      "TSLA",
+      "NVDA",
+      "META",
+      "JPM",
+      "XOM",
+      "AVGO"
+    ],
+    "horizon": 21,
+    "models": {
+      "har": [
+        "log_rv5",
+        "log_rv21",
+        "log_rv63",
+        "abs_r1"
+      ],
+      "har_iv": [
+        "log_rv5",
+        "log_rv21",
+        "log_rv63",
+        "abs_r1",
+        "log_iv21"
+      ]
+    },
+    "level_constant_for": [
+      "har",
+      "har_iv"
+    ],
+    "expiry_bands": {
+      "bands": [
+        [
+          14,
+          20,
+          14
+        ],
+        [
+          21,
+          34,
+          28
+        ],
+        [
+          35,
+          45,
+          42
+        ],
+        [
+          46,
+          66,
+          56
+        ]
+      ],
+      "rule": "per day, the expiry closest to each band's centre (first, last, centre in calendar days); every other expiry is dropped",
+      "share_of_second_source_expiries_kept_in_the_bridge_quarter": 0.9247863247863248
+    },
+    "training": "expanding; every row dated at least 22 trading days before the test window, the first holdout's days included",
+    "scoring": "second_holdout.score_claim: power.triple_outcomes with 20 lags on the three folds as one run",
+    "chains": "raw/option_chain.parquet (first source to 2025-12-16, the second source after it, to 2026-03-20), then the second source's day files to the last fold day; all cut to one expiry per band",
+    "prices": "canonical log returns to 2026-03-19, then log returns of Yahoo Finance adjusted closes to the last target day"
+  },
+  "already_on_disk": "Option chains to 2026-03-20 and prices to 2026-03-19 were downloaded for V6 in March 2026. No forecast dated after 2026-01-22 has been scored.",
+  "price_tolerance": 0.002,
+  "bridge": {
+    "symbol_days": 755,
+    "mean_difference": -0.006288549810925846,
+    "mean_absolute_difference": 0.013803938181512002,
+    "passes": true,
+    "first_source_cut_to_bands_minus_uncut_mean_absolute": 0.006049080833595072
+  },
+  "deviations_from_the_preregistration": [
+    "2026-12-06. The pre-registration says the second holdout is 'not downloaded until the candidates are frozen'. Option chains to 2026-03-20 and prices to 2026-03-19 were already on disk, from the V6 download of March 2026. Before the freeze, three things were read from that segment: the days to expiry of the listed expiries (to set the expiry bands), the number of rows per day (against the API's row limit) and which symbol-days are missing (to set the coverage rule). No price, implied vol or forecast dated after 2026-01-22 entered any number or choice.",
+    "2026-12-06. 'Thinned to that source's expiries' is implemented as one expiry per band: per day the expiry nearest 14, 28, 42 and 56 calendar days out, within 14-20, 21-34, 35-45 and 46-66 days. The second source's nearest expiry is sometimes 10 to 13 days out; it is dropped in both periods, in line with the clause that nothing is claimed for expiries under 14 days.",
+    "2026-12-06. A coverage rule was added, which the pre-registration does not have: the folds are not scored if more than 5% of their symbol-days have no row or a fold day has rows for fewer than half the symbols. The folds' dates are fixed by the market calendar.",
+    "2026-12-06. G3 is not tested: H1 was INCONCLUSIVE. Two claims remain; the registered family size of 3 enters no number, since the three-fold rule carries no correction for the number of claims.",
+    "2026-12-07. The registration allows one run. Here an attempt that stops before any forecast is scored (an incomplete or inconsistent download) may be started again; every attempt is written to run_log.json and the ledger before its first download, and only one can be scored.",
+    "2026-12-07. The coverage rule was amended after attempt 1 stopped before scoring. The second source has no rows, for any ticker, on four trading days in the folds (2026-05-01, 2026-05-13, 2026-05-14 and 2026-09-29; checked on AMD, IBM and KO as well). The frozen rule refused a fold day with fewer than half the symbols, so it refused these. Such a day is now left out: the folds keep their calendar dates, the day is named in the result, and its symbol-days count against the 5% allowance. A day with some symbols but fewer than half is still refused. The change was decided on which days are missing; no price, implied vol or forecast of the folds had been looked at.",
+    "2026-12-06. The bridge check was run three times as the expiry rule was fixed (an expiry window of 10 to 66 days, bands from 10 days, bands from 14 days). It passed each time; all three are in the ledger and the last is the one frozen."
+  ],
+  "deviations": 7,
+  "versions": {
+    "python": "3.11.5",
+    "numpy": "1.26.4",
+    "pandas": "3.0.6",
+    "pyarrow": "19.0.1",
+    "scipy": "1.17.1",
+    "sklearn": "1.9.1",
+    "statsmodels": "0.15.0",
+    "yfinance": "1.8.0",
+    "requests": "2.34.2"
+  },
+  "hashes": {
+    "code": {
+      "scripts/bridge_check.py": "82761d674a7aca904e06da520698eb684c88aae44efc04b6a14df1b18b82e7d5",
+      "scripts/holdout_v7.py": "8d9520fc806459ae3aa63a1c023522fdf82dd163df67a1b48aeabf5b690d9d07",
+      "scripts/probe_earnings.py": "df685dc87dd0e03d803cd74581f247bad011e7a1e766c7c4f4283e2f8f4f509e",
+      "scripts/probe_horizons.py": "d8cc2ab440bed5a1f134b7a9d80e5d3d07d47fb5f941539e75431a0a0cd84f13",
+      "scripts/probe_improvements.py": "5ca80b4a51345ecac470c96176bb16ea9656c044c02895aeca6685428195d080",
+      "scripts/probe_surface_factors.py": "8f3e1df42c089f2b6fff15919d47ea507e4735c03478c1a51101c592d42318ab",
+      "src/volregime/__init__.py": "9e77cef2d6cd3874c64d9d62fc8d3b7ac087279a2f7c6b95f3d3fb31402790cb",
+      "src/volregime/baselines/__init__.py": "907abeb73b412c31339f67c6f6b7e91e5208c6e61089b911b1dc55c04f2d2e86",
+      "src/volregime/baselines/boosting.py": "5fe938347a711354aa5b01e05f1050a63122937de8b9fdfca0d428e9e62d3e31",
+      "src/volregime/baselines/deep_ts.py": "d62d7bc4c57f143497cffcfa13530ad45193d9c9cc546fe527d69ffa3ad98060",
+      "src/volregime/baselines/garch.py": "98f4d9e90f901f3e3259a5358842917f2f9d4a2e6c5d52089423cd747989f5ce",
+      "src/volregime/baselines/har_rv.py": "bcd086e716abec7a79b9738ad4a4177b63cb61178b0fd1518c35970dd1f280a2",
+      "src/volregime/baselines/online_correction.py": "a53a45ce8f65ae0c114136032aa8167cb0f42dad1d5b96ef67fce263b884dcbf",
+      "src/volregime/baselines/persistence.py": "554ab9ae832b28cef866d7ac587e36970c068bd7a1d48e0d789e194f528135e5",
+      "src/volregime/data/__init__.py": "01cb44245f6cfff5b5af04a9fd938d22f6710e1575c21f1b36e1fb41706ac098",
+      "src/volregime/data/cleaning.py": "c66d6dc3fdf37db7c43f8b5b15e8a391e9c0edcc2817a5fb25198e78cfb018e4",
+      "src/volregime/data/dataset.py": "a46571c61baa8537a24b5d9abb3646ebfb170748ed2ce834a633f4cdd7f41243",
+      "src/volregime/data/dolt_client.py": "55d08543bc573a49da97d5c63c099148fa9beab82d9bd65bae4b39182a63c627",
+      "src/volregime/data/dolt_days.py": "6fede38308f85f1cde1108c6c6f6eddce896720d025756f27fabb0009a7fce1f",
+      "src/volregime/data/earnings.py": "070b76d9de72317b7c364872df1dbdb5734831b292626203ed00b88275658e1c",
+      "src/volregime/data/feature_eng.py": "23c1577140cc9b3b47511974cd16d3c9617fb1321027447538d03bfa27c67f47",
+      "src/volregime/data/linear_panel.py": "9f9a1026c0d1b52d310c0154db85b604b1ef12f504d9db903ea4ad463c149daf",
+      "src/volregime/data/market_state.py": "a0142028f58cc1b4a4e953eebd5f4d8455b61520b20d331f8bc9881ba32af6f4",
+      "src/volregime/data/range_vol.py": "a3e08ebd8f33b2d4ab77dbbc7bd654a862cdad899082c8767c5c8398f931e0f5",
+      "src/volregime/data/surface_builder.py": "57a2472ae55800ddc49202a443475945334800fb7e0a9f9624b399b348e7bd17",
+      "src/volregime/data/surface_factors.py": "43cb5464c4a50cbc2c10e981e919e6cd493abc204f85da26587b5e2d8401c0e5",
+      "src/volregime/data/symbol_map.py": "944315ea2cfc32fb90ba5388a02a438de16433f03aeaa1614a5309f951a6f614",
+      "src/volregime/data/targets.py": "210c416bc4ea2b2d3339f0c4f48a9e4cf897bcfb8705827ae8d13803ff20fc29",
+      "src/volregime/data/underlying.py": "59be7200fe999f53fff5945e30783c20f8adb52cfd0003f8b0e4fe898ce4ccc3",
+      "src/volregime/data/vol_history.py": "903073c1a4834379caa59643e122b7f85d46d9d9788f391079e3826de44c6e75",
+      "src/volregime/evaluation/__init__.py": "bff0f5d4fdda2f51d43faca0d96faadf9b2a8620e242b14305b7686c63434e74",
+      "src/volregime/evaluation/economic_metrics.py": "b27e07c623d51dfe539f9729a24eaccebc92f16aeb6c8777c2841518c82bcf43",
+      "src/volregime/evaluation/forecast_metrics.py": "3722aafcc81a61b0d05ca032b72a11e71b18a6ddc0d1f47e3e889343ea714682",
+      "src/volregime/evaluation/power.py": "e999a27185bbff9988e5cf9587b65f280fb5a78f03b992106433e5f87f128be1",
+      "src/volregime/evaluation/second_holdout.py": "d651617cacc5885402634371dad94e557e6a09fc472dc4ceb5687b9e4dca2429",
+      "src/volregime/evaluation/stat_tests.py": "6692ac4e8ca58078051997071760cd21da9db82afb14b5b7e84d7bb695b77bc9",
+      "src/volregime/evaluation/verdict.py": "f7d9cd83512af2503245aa76f1b9f512ac6e3cec1b0656436ef401de4ee9d5b3",
+      "src/volregime/portfolio/__init__.py": "12c175d08df379226232b29c67c28e859e4289132a090c735b8def39dd5419b9",
+      "src/volregime/portfolio/backtest_engine.py": "3901ba64ae62acd23bc1ca1401f4d88adcf46c65e1c6674f363167f22856d04a",
+      "src/volregime/portfolio/backtest_io.py": "73cdb81d166c4a00b3e5f310619ad607d402695cd5a31b1c740568518d3fd90a",
+      "src/volregime/portfolio/overlay.py": "5934c1fb8ebf123b266f39519cbb029f9405a36e5a46e88f7add7855b72a7e5e",
+      "src/volregime/portfolio/regime_rules.py": "2e385a7b6114b41bcd898a19ce5b2b474798308b9a08437fe0bcf0fd6b804ce2",
+      "src/volregime/utils/__init__.py": "179153411ac1b5a7c782cedca18329f7987ecf3514025bccb4c86c64d656690b",
+      "src/volregime/utils/config.py": "2775e9209c2da0b45c678f8bb626102755e0c06f84dcfd983da00c810a6184b5",
+      "src/volregime/utils/io.py": "1f9e37ff643142aa520b05aec7db9f10d489c34beaf8999a6f91c726c5989403",
+      "src/volregime/utils/ledger.py": "5656d00a187918fbd8c1e88fca9cfae07533ab9baafc1a1e24a838e73718c8fd",
+      "src/volregime/utils/logging.py": "a137c3d34fb9319d9b52c5b72c2ccaa72ec31c20db9b6c955791315c00264dcf",
+      "src/volregime/utils/reproductibility.py": "d37ac8fc74d2930dd664791444e3e2b8cf51a416f2b967e14615dfb380403b7f",
+      "configs/backtest.yaml": "8c8e67804c5f68da413061312afee1b34447544948104667b584084e8bb71b67",
+      "configs/data.yaml": "c466be15d04987f83012df48801ae167c5f3ea32f3d93197f1eaf478f72709af",
+      "configs/default.yaml": "d1e57408f8613719529cc0a73191591c05ef8606293ad8a8f0b6f115d9e77a30",
+      "configs/model.yaml": "d635d036da3c8c1a4776eaa42907c969f52c7e2e86da803ace016a7317715965",
+      "configs/symbols.yaml": "8e5088877c45b735ca8fd29326b2249cc317d52e9da506dd2e44c5efa22d7444",
+      "configs/training.yaml": "780bc56d8c388101579e5b293b39165808306ecf444784ef8c0cbfcf4f62d2bc",
+      "runs/v7/preregistration.json": "cffef9ffb015aff73bf41567e37cd72700d4de650ae8aedb16d922f316bb376f"
+    },
+    "bridge": "56adcaf72b4fa4f7b6377eb647846482a2ed230122d6632bccba3507bcffc843",
+    "inputs": {
+      "raw/option_chain.parquet/SPY.parquet": "e48eec44ad32a742b15b8cd9d98f6d32b9ce0948149fd6e5cfc2076d8040fd41",
+      "raw/option_chain.parquet/GS.parquet": "7c86e378e348e98d80b777e8e9f27a0f6bf69073a4a683b7dc3bad085746b666",
+      "raw/option_chain.parquet/AAPL.parquet": "2a81887ee5c75d743996f86fb5eae0a2caa39065d09d95e6626c5cf5a6db3f9c",
+      "raw/option_chain.parquet/MSFT.parquet": "96c1c8017949ddf7d25786b1b670ffe305da0f1a7752a301b15a785dcbd99320",
+      "raw/option_chain.parquet/AMZN.parquet": "7865abcd7727e71586e2f83b7f9bcd7795c454c43d358a309eb93d3ff2a7db84",
+      "raw/option_chain.parquet/GOOGL.parquet": "8fa9cede813861060b21cd9a74c4b3add047ea6ae4ab65e68ef38cc835ec828a",
+      "raw/option_chain.parquet/TSLA.parquet": "db7821cb87ff544b10661bec411eaa6d29d5873cf71a080bda85004a125189f0",
+      "raw/option_chain.parquet/NVDA.parquet": "eee6153313e424c66d87eb79b2c80e85e521c3b2c9da7c55f5d71643f3912a03",
+      "raw/option_chain.parquet/META.parquet": "145ccdb05fbbea37c9257ba519a26bfd13ab945bfce15b231555be9023432d1b",
+      "raw/option_chain.parquet/JPM.parquet": "9790c2a41b627c4c4371de62aebd15eb034bc7d0790d4d1e37f7472103be8e04",
+      "raw/option_chain.parquet/XOM.parquet": "57b9c41924babcef7e03666b68d66a09311c89bb76c6ce58a0fd177c4f7a01ba",
+      "raw/option_chain.parquet/AVGO.parquet": "538c000bdd39f9a221e0feb9103653b5e984b1c80fa8a16720143c699407c236",
+      "canonical/underlying_canonical.parquet": "7d1620ee37a279a95d2893019ff4300c7c9ecf3c41f9b9b161c02dba1e05a2b1",
+      "canonical/dropped_dates.csv": "d7ee6621190d589a0cda7e78b5bd930f19c8d5cb2be676b08b21c162975921b1"
+    },
+    "development_panel": "4978b82c18d7b4c4b3e298a5d0085f019e7bb6905fe38a30e4ba947c526c513c"
+  },
+  "refrozen": {
+    "at": "2026-12-07T03:06:53",
+    "reason": "Attempt 1 stopped before scoring: the second source has no rows for any ticker on 2026-05-01, 05-13, 05-14 and 09-29 (checked on AMD, IBM, KO too). Fold days without any row are now left out and named; the 5% allowance and the half-the-symbols rule for partly missing days stay. Decided on which days are missing; no price, implied vol or forecast of the folds was looked at.",
+    "run_attempts_before": 1
+  }
+}

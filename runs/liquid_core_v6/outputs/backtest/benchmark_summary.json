@@ -1,0 +1,41 @@
+{
+  "buy_and_hold": {
+    "ann_return_pct": 24.83,
+    "ann_vol_pct": 26.064,
+    "sharpe": 0.9527,
+    "sortino": 1.2214,
+    "max_drawdown_pct": -35.809,
+    "calmar": 0.6934,
+    "total_return_pct": 347.648,
+    "n_trading_days": 1764,
+    "positive_days_pct": 55.61,
+    "vol_target_tracking": 2.6064
+  },
+  "inverse_vol": {
+    "ann_return_pct": 31.69,
+    "ann_vol_pct": 28.179,
+    "sharpe": 1.1246,
+    "sortino": 1.5455,
+    "max_drawdown_pct": -34.877,
+    "calmar": 0.9086,
+    "total_return_pct": 594.662,
+    "n_trading_days": 1764,
+    "positive_days_pct": 55.61,
+    "turnover_ann": 4.595,
+    "avg_weight": 1.2848,
+    "weight_std": 0.2824,
+    "vol_target_tracking": 2.8179
+  },
+  "spy_buy_and_hold": {
+    "ann_return_pct": 11.923,
+    "ann_vol_pct": 20.064,
+    "sharpe": 0.5943,
+    "sortino": 0.7293,
+    "max_drawdown_pct": -34.105,
+    "calmar": 0.3496,
+    "total_return_pct": 100.008,
+    "n_trading_days": 1764,
+    "positive_days_pct": 54.82,
+    "vol_target_tracking": 2.0064
+  }
+}

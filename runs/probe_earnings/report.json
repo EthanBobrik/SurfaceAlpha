@@ -1,0 +1,267 @@
+{
+  "horizon": 21,
+  "rows": {
+    "development": 23622,
+    "single_stocks": 18337,
+    "share_single_stock_rows_with_earnings_ahead": 0.3358237443420407
+  },
+  "announcements": {
+    "AAPL": {
+      "count": 99,
+      "first": "2002-07-16",
+      "after_close": 98
+    },
+    "AMZN": {
+      "count": 99,
+      "first": "2002-07-23",
+      "after_close": 98
+    },
+    "AVGO": {
+      "count": 70,
+      "first": "2009-12-03",
+      "after_close": 68
+    },
+    "GOOGL": {
+      "count": 90,
+      "first": "2004-10-21",
+      "after_close": 89
+    },
+    "GS": {
+      "count": 100,
+      "first": "2002-03-19",
+      "after_close": 1
+    },
+    "JPM": {
+      "count": 100,
+      "first": "2002-04-17",
+      "after_close": 1
+    },
+    "META": {
+      "count": 59,
+      "first": "2012-07-26",
+      "after_close": 59
+    },
+    "MSFT": {
+      "count": 100,
+      "first": "2002-04-18",
+      "after_close": 97
+    },
+    "NVDA": {
+      "count": 98,
+      "first": "2002-08-15",
+      "after_close": 97
+    },
+    "TSLA": {
+      "count": 66,
+      "first": "2010-11-09",
+      "after_close": 63
+    },
+    "XOM": {
+      "count": 100,
+      "first": "2002-04-23",
+      "after_close": 0
+    }
+  },
+  "covid_fold": 7,
+  "note": "qlike and log_mse: lower is better. mean_log_err = forecast - target in logs. dm_stat is against the table's reference; negative = better. Flags use the actual announcement dates.",
+  "tables": {
+    "all rows: price history only": {
+      "har": {
+        "qlike": -3.61865716,
+        "qlike_ex_covid": -3.8722037777,
+        "log_mse": 0.1384693749,
+        "mean_log_err": -0.037459099,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_earn": {
+        "qlike": -3.6349879216,
+        "qlike_ex_covid": -3.8929260145,
+        "log_mse": 0.1310610059,
+        "mean_log_err": -0.0395615129,
+        "folds_better": "21/28",
+        "dm_stat": -2.2290685451,
+        "dm_p": 0.0258093444
+      }
+    },
+    "all rows: with implied vol": {
+      "har_iv": {
+        "qlike": -3.7501884625,
+        "qlike_ex_covid": -3.9537699405,
+        "log_mse": 0.0995519087,
+        "mean_log_err": -0.0406555058,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_iv_earn": {
+        "qlike": -3.7485791328,
+        "qlike_ex_covid": -3.9526769875,
+        "log_mse": 0.0996871836,
+        "mean_log_err": -0.0412300917,
+        "folds_better": "9/28",
+        "dm_stat": 1.4056440246,
+        "dm_p": 0.1598298562
+      },
+      "har_iv_earn_x": {
+        "qlike": -3.7480703833,
+        "qlike_ex_covid": -3.9523897221,
+        "log_mse": 0.0997382375,
+        "mean_log_err": -0.041339735,
+        "folds_better": "8/28",
+        "dm_stat": 1.7355635469,
+        "dm_p": 0.0826410362
+      }
+    },
+    "all rows: with implied vol and the level shift": {
+      "har_iv+static": {
+        "qlike": -3.8060804156,
+        "qlike_ex_covid": -3.9766368697,
+        "log_mse": 0.1050885483,
+        "mean_log_err": 0.0768383973,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_iv_earn+static": {
+        "qlike": -3.8050061166,
+        "qlike_ex_covid": -3.9759660068,
+        "log_mse": 0.1050343525,
+        "mean_log_err": 0.0760026558,
+        "folds_better": "9/28",
+        "dm_stat": 1.1968657096,
+        "dm_p": 0.2313589015
+      }
+    },
+    "single stocks: price history only": {
+      "har": {
+        "qlike": -3.410157053,
+        "qlike_ex_covid": -3.628127671,
+        "log_mse": 0.132807855,
+        "mean_log_err": -0.0601459076,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_earn": {
+        "qlike": -3.4363808841,
+        "qlike_ex_covid": -3.6568651334,
+        "log_mse": 0.1248892519,
+        "mean_log_err": -0.0513832169,
+        "folds_better": "21/28",
+        "dm_stat": -3.1610316523,
+        "dm_p": 0.0015721141
+      }
+    },
+    "single stocks: with implied vol": {
+      "har_iv": {
+        "qlike": -3.5501343226,
+        "qlike_ex_covid": -3.7222578147,
+        "log_mse": 0.0942064611,
+        "mean_log_err": -0.0474457727,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_iv_earn": {
+        "qlike": -3.5517548132,
+        "qlike_ex_covid": -3.7221456639,
+        "log_mse": 0.0942023248,
+        "mean_log_err": -0.045135094,
+        "folds_better": "12/28",
+        "dm_stat": -0.8387395048,
+        "dm_p": 0.4016155047
+      },
+      "har_iv_earn_x": {
+        "qlike": -3.5509669576,
+        "qlike_ex_covid": -3.7216173775,
+        "log_mse": 0.0942885653,
+        "mean_log_err": -0.0453482797,
+        "folds_better": "10/28",
+        "dm_stat": -0.4707343669,
+        "dm_p": 0.6378304393
+      }
+    },
+    "single stocks: with implied vol and the level shift": {
+      "har_iv+static": {
+        "qlike": -3.6024913085,
+        "qlike_ex_covid": -3.7472406424,
+        "log_mse": 0.0980338019,
+        "mean_log_err": 0.0700557154,
+        "folds_better": null,
+        "dm_stat": null,
+        "dm_p": null
+      },
+      "har_iv_earn+static": {
+        "qlike": -3.6028265749,
+        "qlike_ex_covid": -3.7461351063,
+        "log_mse": 0.0985263631,
+        "mean_log_err": 0.0721058154,
+        "folds_better": "9/28",
+        "dm_stat": -0.2199077943,
+        "dm_p": 0.8259429659
+      }
+    }
+  },
+  "mean_log_error_by_group_single_stocks": {
+    "earn_next": {
+      "0.0": {
+        "rows": 12179,
+        "target_rv": -2.474441551,
+        "har": -0.0078374778,
+        "har_earn": -0.0671798807,
+        "har_iv": -0.0597712329,
+        "har_iv_earn": -0.0555506605
+      },
+      "1.0": {
+        "rows": 6158,
+        "target_rv": -2.3301986707,
+        "har": -0.1635990364,
+        "har_earn": -0.0201413252,
+        "har_iv": -0.0230690628,
+        "har_iv_earn": -0.0245356811
+      }
+    },
+    "earn_past5": {
+      "0.0": {
+        "rows": 16875,
+        "target_rv": -2.4184549469,
+        "har": -0.0751141907,
+        "har_earn": -0.0533124134,
+        "har_iv": -0.0501705683,
+        "har_iv_earn": -0.0470280656
+      },
+      "1.0": {
+        "rows": 1462,
+        "target_rv": -2.5131052223,
+        "har": 0.1126241176,
+        "har_earn": -0.0291156436,
+        "har_iv": -0.0159950717,
+        "har_iv_earn": -0.0232856437
+      }
+    }
+  },
+  "last_fold_weights": {
+    "har_earn": {
+      "log_rv5": 0.123808073,
+      "log_rv21": 0.2252952334,
+      "log_rv63": 0.4304121159,
+      "abs_r1": 0.3165534243,
+      "earn_next": 0.1943512418,
+      "earn_past5": -0.0979852702,
+      "earn_past21": -0.0005746729,
+      "log_iv21": null
+    },
+    "har_iv_earn": {
+      "log_rv5": 0.0040492071,
+      "log_rv21": 0.057957051,
+      "log_rv63": -0.023209461,
+      "abs_r1": 0.1095733114,
+      "earn_next": 0.0088033845,
+      "earn_past5": -0.0384643921,
+      "earn_past21": 0.0391367536,
+      "log_iv21": 0.9599326667
+    }
+  }
+}

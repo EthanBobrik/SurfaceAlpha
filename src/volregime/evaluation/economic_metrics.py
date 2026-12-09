@@ -132,12 +132,15 @@ def compute_benchmark_metrics(
     sigma_target: float = 0.10,
     risk_free_rate: float = 0.0,
     ann_factor: int = 252,
+    cost_rate: float = 0.0,
 ) -> dict[str, dict]:
     """
     Compute metrics for benchmark strategies.
 
     Args:
-        underlying_returns: daily log returns of the underlying (e.g. SPY)
+        underlying_returns: daily SIMPLE returns of the underlying basket
+        cost_rate:          cost per unit of |weight change| (decimal), charged to
+                            the inverse-vol benchmark so it is comparable to the strategy
 
     Returns:
         dict of benchmark_name -> metrics_dict
@@ -146,23 +149,29 @@ def compute_benchmark_metrics(
 
     results = {}
 
-    # buy and hold
+    # buy and hold (for a basket: equal weight, rebalanced daily)
     bh_returns = r
     bh_equity  = np.cumprod(1 + bh_returns)
     results['buy_and_hold'] = compute_economic_metrics(
         bh_returns, bh_equity, risk_free_rate=risk_free_rate,ann_factor=ann_factor
     )
 
-    # inverse vol (trailing RV vol-targeting, no model)
+    # inverse vol (trailing RV vol-targeting, no model).
+    # Until a full window is available the weight is 1.0; no future data is used.
     window = 21
-    trail_rv = pd.Series(r).rolling(window).std().bfill().values
+    trail_rv = pd.Series(r).rolling(window).std().values
     trail_rv_ann = trail_rv * np.sqrt(ann_factor)
-    iv_weights = np.clip(sigma_target / np.maximum(trail_rv_ann, 1e-4), 0.0, 1.5)
-    iv_returns = np.roll(iv_weights, 1) * r
-    iv_returns[0] = 0.0
+    iv_weights = np.where(
+        np.isnan(trail_rv_ann), 1.0,
+        np.clip(sigma_target / np.maximum(np.nan_to_num(trail_rv_ann, nan=1.0), 1e-4), 0.0, 1.5),
+    )
+    held = np.roll(iv_weights, 1)          # weight decided yesterday earns today's return
+    held[0] = 0.0
+    iv_costs = np.abs(np.diff(iv_weights, prepend=0.0)) * cost_rate
+    iv_returns = held * r - iv_costs
     iv_equity = np.cumprod(1 + iv_returns)
     results['inverse_vol'] = compute_economic_metrics(
         iv_returns, iv_equity, weights=iv_weights, risk_free_rate=risk_free_rate, ann_factor=ann_factor
     )
 
-    return results 
+    return results

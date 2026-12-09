@@ -1,0 +1,88 @@
+V6 rows 23,623 | folds 28 | 2018-04-12 -> 2025-04-22 | symbols 14
+
+ALL V6 TEST ROWS  forecast            QLIKE  logMSE  R2log | folds better than har_rv: QLIKE logMSE | DM p vs har_rv: QLIKE logMSE | DM p vs model: QLIKE logMSE
+rv_pred           -3.8098  0.1031  0.498 |  27/28  23/28 |  -2.90 p=0.0037   -4.22 p=0.0000
+rv_anchor         -3.8086  0.1040  0.492 |  27/28  21/28 |  -2.85 p=0.0044   -4.05 p=0.0001 | model-vs-this  -0.71 p=0.4752   -1.34 p=0.1787  model better in 18/28 folds (QLIKE)
+har_iv            -3.7519  0.0991  0.527 |  27/28  28/28 |  -3.33 p=0.0009   -6.77 p=0.0000 | model-vs-this  -2.00 p=0.0453   +0.85 p=0.3948  model better in 15/28 folds (QLIKE)
+har_iv_adj        -3.8086  0.1040  0.492 |  27/28  21/28 |  -2.85 p=0.0044   -4.05 p=0.0001 | model-vs-this  -0.71 p=0.4752   -1.34 p=0.1786  model better in 18/28 folds (QLIKE)
+har_rv            -3.6221  0.1383  0.344 |              |                                  | model-vs-this  -2.90 p=0.0037   -4.22 p=0.0000  model better in 27/28 folds (QLIKE)
+har_rv_adj        -3.7165  0.1510  0.266 |  18/28   9/28 |  -1.98 p=0.0478   +1.65 p=0.0984 | model-vs-this  -4.39 p=0.0000   -7.24 p=0.0000  model better in 26/28 folds (QLIKE)
+har_rv_pooled     -3.6290  0.1445  0.300 |   6/28   8/28 |  -0.15 p=0.8804   +1.23 p=0.2186 | model-vs-this  -5.71 p=0.0000   -6.41 p=0.0000  model better in 27/28 folds (QLIKE)
+persistence       -3.6249  0.1654  0.205 |   6/28   3/28 |  -0.05 p=0.9632   +3.07 p=0.0021 | model-vs-this  -7.81 p=0.0000   -7.90 p=0.0000  model better in 27/28 folds (QLIKE)
+boosting          -3.7149  0.1189  0.419 |  21/28  19/28 |  -2.83 p=0.0047   -3.20 p=0.0014 | model-vs-this  -2.67 p=0.0075   -2.90 p=0.0038  model better in 24/28 folds (QLIKE)
+deep_ts_lstm      -3.5755  0.1454  0.318 |   9/28  14/28 |  +1.50 p=0.1339   +1.90 p=0.0576 | model-vs-this  -2.53 p=0.0115   -3.79 p=0.0001  model better in 27/28 folds (QLIKE)
+garch             -3.2820  0.3433 -0.647 |   1/28   1/28 |  +3.70 p=0.0002   +7.56 p=0.0000 | model-vs-this  -8.08 p=0.0000   -9.22 p=0.0000  model better in 28/28 folds (QLIKE)
+
+STEP BY STEP (second forecast compared with the first; negative = second is better)
+  har_rv_pooled -> har_rv      dQLIKE +0.0069 (excl. fold 7 -0.0450; largest fold 7: +1.407) better in 22/28 | DM +0.15 p=0.8804 || dlogMSE -0.0062 better in 20/28 | DM -1.23 p=0.2186   V5's pooled HAR -> per-symbol HAR
+         har_rv -> har_iv      dQLIKE -0.1298 (excl. fold 7 -0.0815; largest fold 7: -1.435) better in 27/28 | DM -3.33 p=0.0009 || dlogMSE -0.0391 better in 28/28 | DM -6.77 p=0.0000   add 21-day implied vol (both at the log level)
+     har_rv_adj -> har_iv_adj  dQLIKE -0.0921 (excl. fold 7 -0.0669; largest fold 7: -0.772) better in 26/28 | DM -4.18 p=0.0000 || dlogMSE -0.0470 better in 26/28 | DM -7.06 p=0.0000   add 21-day implied vol (both at the QLIKE level)
+         har_rv -> har_rv_adj  dQLIKE -0.0944 (excl. fold 7 -0.0382; largest fold 7: -1.613) better in 18/28 | DM -1.98 p=0.0478 || dlogMSE +0.0128 better in  9/28 | DM +1.65 p=0.0984   level shift only, HAR
+         har_iv -> har_iv_adj  dQLIKE -0.0567 (excl. fold 7 -0.0236; largest fold 7: -0.951) better in 15/28 | DM -1.93 p=0.0535 || dlogMSE +0.0049 better in 10/28 | DM +1.02 p=0.3091   level shift only, HAR + implied vol
+     har_iv_adj -> rv_pred     dQLIKE -0.0012 (excl. fold 7 -0.0022; largest fold 27: -0.037) better in 18/28 | DM -0.71 p=0.4752 || dlogMSE -0.0009 better in 16/28 | DM -1.34 p=0.1786   the network's correction on top of the anchor
+       boosting -> har_iv      dQLIKE -0.0370 (excl. fold 7 -0.0274; largest fold 7: -0.296) better in 22/28 | DM -2.42 p=0.0156 || dlogMSE -0.0198 better in 24/28 | DM -5.91 p=0.0000   LightGBM vs HAR + implied vol (both at the log level)
+   deep_ts_lstm -> har_iv      dQLIKE -0.1764 (excl. fold 7 -0.0889; largest fold 7: -2.540) better in 27/28 | DM -2.58 p=0.0098 || dlogMSE -0.0463 better in 28/28 | DM -5.42 p=0.0000   LSTM vs HAR + implied vol (both at the log level)
+
+excluding fold 7 (COVID quarter 2020-01-15 -> 2020-04-15):
+  rv_pred           -3.9801  0.0871
+  rv_anchor         -3.9779  0.0881
+  har_iv            -3.9543  0.0794
+  har_iv_adj        -3.9779  0.0881
+  har_rv            -3.8728  0.1130
+  har_rv_adj        -3.9110  0.1319
+  har_rv_pooled     -3.8278  0.1238
+  persistence       -3.8066  0.1440
+  boosting          -3.9269  0.0974
+  deep_ts_lstm      -3.8655  0.1150
+  garch             -3.4712  0.3266
+
+members: {'rv_pred_seed42': -3.8088, 'rv_pred_seed123': -3.8104, 'rv_pred_seed456': -3.8099} | mean |model - anchor|: 0.0201 | corr(residual, target - anchor): 0.063
+bias (mean forecast - target, logs): {'rv_pred': 0.072, 'rv_anchor': 0.076, 'har_iv': -0.041, 'har_rv': -0.036}
+
+rows shared with V5: 17,205 of V5's 17,211
+
+SHARED WITH V5  forecast            QLIKE  logMSE  R2log | folds better than v5_network: QLIKE logMSE | DM p vs v5_network: QLIKE logMSE | DM p vs model: QLIKE logMSE
+rv_pred           -3.9809  0.1088  0.348 |  26/28  23/28 |  -2.36 p=0.0181   -3.04 p=0.0024
+rv_anchor         -3.9794  0.1098  0.341 |  26/28  24/28 |  -2.35 p=0.0189   -2.97 p=0.0029 | model-vs-this  -0.90 p=0.3691   -1.52 p=0.1279  model better in 16/28 folds (QLIKE)
+har_iv            -3.9161  0.1031  0.398 |  25/28  27/28 |  -2.19 p=0.0286   -3.58 p=0.0003 | model-vs-this  -1.66 p=0.0971   +1.11 p=0.2662  model better in 14/28 folds (QLIKE)
+har_rv            -3.7889  0.1413  0.160 |  17/28  17/28 |  -1.57 p=0.1161   -1.64 p=0.1002 | model-vs-this  -2.25 p=0.0244   -3.61 p=0.0003  model better in 26/28 folds (QLIKE)
+v5_network        -3.5939  0.1698  0.023 |              |                                  | model-vs-this  -2.36 p=0.0181   -3.04 p=0.0024  model better in 26/28 folds (QLIKE)
+v5_har            -3.7033  0.1521  0.122 |  13/28  14/28 |  -1.23 p=0.2171   -1.36 p=0.1727 | model-vs-this  -2.57 p=0.0101   -3.50 p=0.0005  model better in 27/28 folds (QLIKE)
+v5_persistence    -3.7749  0.1711 -0.035 |  12/28  10/28 |  -1.22 p=0.2207   +0.08 p=0.9362 | model-vs-this  -5.37 p=0.0000   -6.40 p=0.0000  model better in 27/28 folds (QLIKE)
+
+tail AUC pooled: 0.709 | base rate 0.153
+tail AUC, mean of per-fold values: tail_prob 0.649 | forecast itself as the score 0.719 | folds with both classes 26
+within-fold sd of tail_prob: median 0.0718 max 0.1916
+network correction (model - anchor), log points: within-fold sd median 0.0133 max 0.0379 | fold mean range -0.0394 to 0.0301 | target sd within fold (median) 0.441
+      auc_tail_prob  auc_rv_pred_as_score  tail_prob_sd  tail_prob_mean  correction_sd  correction_mean  target_sd
+fold                                                                                                              
+0            0.6112                0.6889        0.0003          0.4524         0.0013          -0.0006     0.4671
+1            0.7232                0.7443        0.0004          0.4522         0.0011          -0.0005     0.6086
+2            0.5030                0.4984        0.0046          0.1635         0.0074           0.0014     0.4147
+3            0.9822                0.9587        0.0044          0.1214         0.0042          -0.0016     0.4566
+4            0.4711                0.6352        0.0041          0.1190         0.0044           0.0002     0.4368
+5            0.5912                0.4390        0.0033          0.1182         0.0058          -0.0023     0.3995
+6            0.8262                1.0000        0.0037          0.1151         0.0038          -0.0001     0.5224
+7            0.8033                0.7200        0.0248          0.1455         0.0098          -0.0015     0.5436
+8            0.5569                0.6201        0.0420          0.1362         0.0131           0.0011     0.3975
+9            0.6479                0.6266        0.0542          0.1538         0.0089          -0.0019     0.4305
+10           0.7160                0.7335        0.0686          0.1171         0.0116          -0.0118     0.4481
+11           0.6028                0.7076        0.0346          0.0781         0.0107          -0.0180     0.4131
+12              NaN                   NaN        0.0345          0.0667         0.0136          -0.0232     0.3840
+13           0.4147                0.9190        0.0627          0.0759         0.0212          -0.0309     0.3837
+14           0.6820                0.7341        0.1579          0.1797         0.0307          -0.0153     0.4452
+15           0.6007                0.5131        0.1124          0.3982         0.0102           0.0156     0.3522
+16           0.5972                0.5235        0.0966          0.4373         0.0080           0.0202     0.3378
+17           0.7585                0.5325        0.1644          0.2919         0.0232           0.0128     0.3328
+18           0.8874                0.7504        0.1496          0.2371         0.0255           0.0064     0.4474
+19           0.8247                0.8027        0.1099          0.1217         0.0333          -0.0187     0.4187
+20           0.2340                0.7670        0.0749          0.0656         0.0362          -0.0394     0.4526
+21           0.7610                0.7327        0.0806          0.0746         0.0358          -0.0373     0.4066
+22              NaN                   NaN        0.0872          0.0805         0.0379          -0.0363     0.4282
+23           0.8675                0.8889        0.1589          0.1801         0.0354          -0.0045     0.5018
+24           0.5718                0.7815        0.1667          0.2412         0.0314           0.0075     0.5410
+25           0.6401                0.8976        0.1490          0.3723         0.0216           0.0301     0.4800
+26           0.4235                0.8346        0.1565          0.2874         0.0234           0.0192     0.5308
+27           0.5807                0.6498        0.1916          0.3871         0.0253           0.0279     0.4810
+best epoch per fold (member 0): [0, -1, 3, -1, -1, -1, -1, -1, 4, -1, -1, -1, -1, 7, 6, -1, -1, 7, -1, -1, -1, -1, -1, -1, 0, -1, 0, -1]
+folds where a member kept its incoming weights: 23 of 28

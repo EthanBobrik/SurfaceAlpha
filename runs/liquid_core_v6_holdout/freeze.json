@@ -1,0 +1,124 @@
+{
+  "what": "Freeze record of the V6 holdout, written before any holdout forecast or score existed.",
+  "written_at": "2026-12-06T01:58:06-05:00",
+  "protocol": {
+    "procedure": "The development walk-forward carried on unchanged past fold 27: expanding training window, 63-day test windows, 21-day embargo and validation-test gap, 3 members (seeds 42, 123, 456), QLIKE loss, early stopping on the validation volatility loss, each member warm-started from its fold-27 checkpoint. No setting is changed.",
+    "folds": [
+      {
+        "fold": 28,
+        "train": [
+          "2008-01-02",
+          "2024-11-15"
+        ],
+        "validation": [
+          "2024-12-18",
+          "2025-03-21"
+        ],
+        "test": [
+          "2025-04-23",
+          "2025-07-23"
+        ],
+        "test_rows": 880
+      },
+      {
+        "fold": 29,
+        "train": [
+          "2008-01-02",
+          "2025-02-20"
+        ],
+        "validation": [
+          "2025-03-24",
+          "2025-06-23"
+        ],
+        "test": [
+          "2025-07-24",
+          "2025-10-21"
+        ],
+        "test_rows": 882
+      },
+      {
+        "fold": 30,
+        "train": [
+          "2008-01-02",
+          "2025-05-21"
+        ],
+        "validation": [
+          "2025-06-24",
+          "2025-09-22"
+        ],
+        "test": [
+          "2025-10-22",
+          "2026-01-22"
+        ],
+        "test_rows": 828
+      }
+    ],
+    "not_scored": {
+      "dates": [
+        "2026-01-23",
+        "2026-02-18"
+      ],
+      "trading_days": 18,
+      "why": "the fold rule only makes whole 63-day test windows"
+    },
+    "commands": [
+      "cp runs/liquid_core_v6/outputs/checkpoints/fold_27/best*.pt runs/liquid_core_v6_holdout/outputs/checkpoints/fold_27/",
+      "scripts/train.py --start-fold 28 --num-folds 99 --no-overwrite --output runs/liquid_core_v6_holdout",
+      "scripts/evaluate.py, scripts/combine_forecasts.py, scripts/ablate_overlay.py (references har_iv_adj, har_rv_adj, har_rv), scripts/backtest.py on runs/liquid_core_v6_holdout/outputs/predictions (Makefile: holdout-score-liquid-v6)"
+    ],
+    "environment": "ACTIVE_SYMBOLS=liquid_core DATA_DIR=<main checkout>/data/liquid_core_v6 SOURCE_CACHE_DIR=<main checkout>/data/liquid_core/raw",
+    "runs": "once"
+  },
+  "stated_in_advance": {
+    "headline_number": "QLIKE, mean of the per-fold values (combination_report.json: fold_mean.qlike); pooled value also reported",
+    "claim_1": "The model (rv_pred) has lower QLIKE than level-adjusted HAR-RV (har_rv_adj). Development: -3.810 vs -3.717, better in 26 of 28 folds.",
+    "claim_2": "The model has lower QLIKE than HAR-RV as fitted (har_rv). Development: -3.810 vs -3.622, better in 27 of 28 folds.",
+    "rule": "A claim HOLDS if the model's fold-mean QLIKE is lower AND it is lower in at least 2 of the 3 folds. Same sign in the mean but only 1 fold: MIXED. Higher fold-mean QLIKE: DOES NOT HOLD. Diebold-Mariano p-values (21-lag HAC) are reported; three quarters give little power, so significance is not required for HOLDS and is reported as it comes out.",
+    "no_claim_network": "Network correction vs its own anchor (rv_pred vs har_iv_adj): development showed no significant difference (DM p=0.48, better in 18 of 28 folds). Reported; nothing is claimed.",
+    "no_claim_overlay": "Overlay backtest: in development the model's forecast did not improve the overlay over HAR or trailing vol (Sharpe 0.885 vs 0.943 with har_rv_adj). Nine months of daily returns cannot separate Sharpe ratios; the holdout overlay numbers are reported for completeness and nothing is claimed. The overlay starts fresh on the first holdout day with configs/backtest.yaml as it is.",
+    "also_reported": "log-MSE, R2, bias, tail AUC, every baseline (persistence, GARCH, boosting, LSTM, HAR + implied vol), per-fold values."
+  },
+  "known_before_the_run": [
+    "The option source changes (CDN to DoltHub) inside the window, from 2025-12.",
+    "12 of the 14 symbols have samples in 2026-01; fold 30 has fewer rows than the others.",
+    "Fold 29 and 30 use holdout dates for training and validation, always dated before their own test window (walk-forward)."
+  ],
+  "rehearsal": "Fold 27 re-run from the fold-26 checkpoints into a scratch folder with the same command reproduced the saved fold-27 model and baseline predictions exactly (largest absolute difference 0.0 in every column); the scoring scripts ran on it.",
+  "frozen": {
+    "git": {
+      "branch": "claude/results-summary-improvements-33fa15",
+      "head": "0ae3ee3117efa62baef5337738d87b829ec6ebcd",
+      "note": "the work tree has uncommitted changes; the hashes below pin the files as run"
+    },
+    "code": {
+      "files": 75,
+      "sha256": "bf25c9f4ec5bf5eee10850bed189ce3d1bd8c2392c57743149bd61f3e737ac10"
+    },
+    "configs": {
+      "files": 6,
+      "sha256": "e623237b87673af4f83e9049402c4a1e0f98a7355f49ef611a16dd21064d2643"
+    },
+    "fold_27_checkpoints": {
+      "best.pt": "b4f61fab5a4b4a7b8a63123be4e3c449c372d332ed52d16b25ce4a8f3f287acd",
+      "best_seed123.pt": "71f2ed3011779a8f098760b0ef3379ba55e6af272b6a5a0c2da9f8470fa526f1",
+      "best_seed456.pt": "5f22d6e5d7a5f1f34ff5b1458697b27dd522429a7e4c03b5049ce4f403c30822"
+    },
+    "development_predictions": {
+      "files": 56,
+      "sha256": "046809e707c95c679c10de0726e9baafdeceb97fcd15f8ab16139812e2126a90"
+    },
+    "data_sample_index": "2ceae9eef71ff091bea77fd9d5b4926cced26e5340a613213a525b0a56587f4c",
+    "data_arrays": {
+      "files": 14,
+      "sha256": "3330cf54c684f2164f848e2409c789b8c3e605b2898082dedd0d15092b39e6a8"
+    },
+    "data_prices": {
+      "files": 14,
+      "sha256": "62f7ac80f9697fd8da8e51a2e7bab0242a00b6958eced9fa5c0340549f8a03ee"
+    },
+    "python": "3.11.5",
+    "torch": "2.15.0",
+    "numpy": "1.26.4",
+    "pandas": "3.0.6"
+  }
+}

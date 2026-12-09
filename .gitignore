@@ -237,8 +237,9 @@ multirun/
 
 # ── macOS ──
 .DS_Store
-
-# Claude
-.claude
+._*
 
 .vscode
+
+# Models learned from licensed OptionMetrics data stay local
+runs/v8_models/

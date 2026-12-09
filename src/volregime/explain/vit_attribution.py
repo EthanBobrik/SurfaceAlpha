@@ -52,7 +52,9 @@ def gradient_saliency(
     vol_history: torch.Tensor,
     market_state: torch.Tensor,
     output: str = 'rv_forecast',
-    aggregate: str = 'mean'
+    aggregate: str = 'mean',
+    anchors: torch.Tensor | None = None,
+    regime: torch.Tensor | None = None,
 ) -> SurfaceAttributionResult:
     """
     Gradient × input saliency for the IV surface.
@@ -61,8 +63,13 @@ def gradient_saliency(
     for a (12, 20) spatial importance map.
 
     Args:
-        output:    'rv_forecast' | 'tail_prob' | 'regime_0'..'regime_5'
+        model:     SurfaceAlphaModel or training.ensemble.MeanEnsemble
+        output:    'rv_forecast' | 'rv_residual' | 'tail_prob'. The anchor does not depend on
+                   the surface, so 'rv_forecast' and 'rv_residual' give the same map.
         aggregate: how to collapse the batch dimension
+        anchors:   (B, n_anchor_features) anchor features of the samples, or None
+        regime:    (B,) known regime of the samples: it routes the experts. None weights
+                   the experts equally, which is NOT what the model does on real samples.
     """
     model.eval()
     surface = surface.detach().float().requires_grad_(True)
@@ -70,7 +77,7 @@ def gradient_saliency(
     vh = vol_history.detach().float()
     ms = market_state.detach().float()
 
-    out_dict = model(surface, ret, vh, ms)
+    out_dict = model(surface, ret, vh, ms, anchors=anchors, regime=regime)
     scalar = _extract_scalar(out_dict, output)
     scalar.sum().backward()
 
@@ -120,21 +127,9 @@ def attention_rollout(
         discard_ratio: zero out the lowest fraction of attention weights
                        per layer before rollout (reduces noise)
     """
-    model.eval()
+    cls_to_patches = rollout_patch_scores(model, surface, discard_ratio)   # (B, N_PATCHES = 20)
 
-    with torch.no_grad():
-        surf = surface.detach().float()
-        z_tokens = _embed_surface_tokens(model.surface_encoder, surf) # (B, 1+N, D)
-        attn_weights = _forward_transformer_with_attn(
-            model.surface_encoder.transformer, z_tokens
-        ) # list of (B, 1+N, 1+N) tensors, one per layer
-
-    rollout = _compute_rollout(attn_weights, discard_ratio)
-    cls_to_patches = rollout[:, 0, 1:] #(B, N_PATCHES = 20)
-
-    patch_flat = (
-        cls_to_patches.numpy().mean(axis=0) if aggregate == 'mean' else cls_to_patches.numpy().max(axis= 0)
-    )
+    patch_flat = cls_to_patches.mean(axis=0) if aggregate == 'mean' else cls_to_patches.max(axis=0)
 
     patch_importance = _normalize(patch_flat.reshape(N_PATCH_H, N_PATCH_W))
     heatmap = _upsample_patch_to_surface(patch_importance)
@@ -248,21 +243,53 @@ def _compute_rollout(
 
     return rollout
 
+def rollout_patch_scores(model: nn.Module, surface: torch.Tensor, discard_ratio: float = 0.1) -> np.ndarray:
+    """
+    Rolled-out attention from the CLS token to every patch: (B, N_PATCHES).
+
+    For an ensemble (a module with `.members`) every member's surface encoder is rolled
+    out on its own and the scores are averaged.
+    """
+    model.eval()
+    members = list(model.members) if hasattr(model, "members") else [model]
+    scores = []
+    with torch.no_grad():
+        surf = surface.detach().float()
+        for member in members:
+            scaled = member.input_scaler.scale_surface(surf) if hasattr(member, "input_scaler") else surf
+            z_tokens = _embed_surface_tokens(member.surface_encoder, scaled)     # (B, 1+N, D)
+            attn_weights = _forward_transformer_with_attn(member.surface_encoder.transformer, z_tokens)
+            scores.append(_compute_rollout(attn_weights, discard_ratio)[:, 0, 1:].numpy())
+    return np.mean(scores, axis=0)
+
+
 # general helpers
 
 def _extract_scalar(out_dict: dict, output: str) -> torch.Tensor:
     if output =='rv_forecast':
         return out_dict["rv_forecast"]
+    if output == "rv_residual":
+        return out_dict["rv_residual"]
     if output == "tail_prob":
         return out_dict["tail_prob"]
+    if output.startswith("regime_") and "regime_logits" not in out_dict:
+        raise ValueError(
+            f"Unknown output: {output!r}. From V6 the regime is an input of the model, not a prediction, "
+            "so there is no regime output to attribute; use 'rv_forecast', 'rv_residual' or 'tail_prob'."
+        )
     if output.startswith("regime_"):
         k = int(output.split("_")[1])
         return out_dict["regime_probs"][:, k]
     raise ValueError(f"Unknown output: {output!r}")
 
 def _normalize(x: np.ndarray) -> np.ndarray:
-    lo, hi = x.min(), x.max()
-    return (x - lo) / (hi - lo + 1e-10)
+    """
+    Scale a non-negative map by its maximum: the largest cell reads 1 and ratios are kept.
+
+    (Min-max scaling would push the weakest cell to 0 whatever its saliency, and doing it
+    again per patch would do so twice.)
+    """
+    return x / (x.max() + 1e-10)
 
 def _to_patch_grid(heatmap: np.ndarray) -> np.ndarray:
     """Average (12, 20) heatmap within each 3x4 patch -> (4, 5)."""

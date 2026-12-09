@@ -1,0 +1,50 @@
+{
+  "ann_return_pct": 12.174,
+  "ann_vol_pct": 13.762,
+  "sharpe": 0.8846,
+  "sortino": 1.0914,
+  "max_drawdown_pct": -26.616,
+  "calmar": 0.4574,
+  "total_return_pct": 119.349,
+  "n_trading_days": 1764,
+  "positive_days_pct": 52.21,
+  "turnover_ann": 17.559,
+  "avg_weight": 0.7162,
+  "weight_std": 0.4464,
+  "vol_target_tracking": 0.4587,
+  "per_regime": {
+    "bull_quiet": {
+      "n": 701,
+      "sharpe": 1.104,
+      "avg_weight": 1.1731
+    },
+    "bull_volatile": {
+      "n": 102,
+      "sharpe": 1.676,
+      "avg_weight": 0.4012
+    },
+    "bear_quiet": {
+      "n": 133,
+      "sharpe": -0.661,
+      "avg_weight": 0.2375
+    },
+    "bear_volatile": {
+      "n": 170,
+      "sharpe": -0.269,
+      "avg_weight": -0.0877
+    },
+    "sideways_quiet": {
+      "n": 615,
+      "sharpe": 1.09,
+      "avg_weight": 0.6235
+    },
+    "sideways_volatile": {
+      "n": 43,
+      "sharpe": -3.443,
+      "avg_weight": 0.0
+    }
+  },
+  "turnover_per_symbol_ann": 18.531,
+  "cost_drag_ann_pct": 1.297,
+  "execution_lag_days": 1
+}

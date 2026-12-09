@@ -1,0 +1,139 @@
+{
+  "window": [
+    "2025-01-22",
+    "2025-04-22"
+  ],
+  "symbols": [
+    "SPY",
+    "GS",
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "GOOGL",
+    "TSLA",
+    "NVDA",
+    "META",
+    "JPM",
+    "XOM",
+    "AVGO"
+  ],
+  "second_source_commit": "57nc856if0ef7qlf3lq99nd7pk7ncf9u",
+  "second_source_pattern": {
+    "symbol_days": 780,
+    "expiries_per_symbol_day": {
+      "min": 3,
+      "median": 3.0,
+      "max": 3
+    },
+    "days_to_expiry": {
+      "min": 10,
+      "max": 66
+    },
+    "rows_per_symbol_day": {
+      "median": 110.0,
+      "max": 114
+    }
+  },
+  "expiry_bands": [
+    [
+      14,
+      20,
+      14
+    ],
+    [
+      21,
+      34,
+      28
+    ],
+    [
+      35,
+      45,
+      42
+    ],
+    [
+      46,
+      66,
+      56
+    ]
+  ],
+  "expiry_window_days": [
+    14,
+    66
+  ],
+  "share_of_second_source_expiries_kept_by_the_rule": 0.9247863247863248,
+  "second_minus_first": {
+    "symbol_days": 755,
+    "only_in_new": 25,
+    "only_in_old": 0,
+    "mean_difference": -0.006288549810925846,
+    "mean_absolute_difference": 0.013803938181512002,
+    "sd_of_difference": 0.02351816909168823,
+    "share_within_tolerance": 0.8927152317880794,
+    "by_symbol": {
+      "AAPL": -0.007588130881816216,
+      "AMZN": -0.009125161779575867,
+      "AVGO": -0.007632528879587295,
+      "GOOGL": -0.009277611254215312,
+      "GS": -0.0027226446154354996,
+      "JPM": -0.004819333429715218,
+      "META": -0.007507857226485627,
+      "MSFT": -0.009209598875180813,
+      "NVDA": -0.003539436768516639,
+      "SPY": -0.00016839822925710706,
+      "TSLA": -0.005132580072581911,
+      "XOM": -0.00871599482380279
+    },
+    "tolerance": 0.03,
+    "passes": true
+  },
+  "first_thinned_minus_first_whole": {
+    "symbol_days": 755,
+    "only_in_new": 0,
+    "only_in_old": 0,
+    "mean_difference": 0.0007391858078257247,
+    "mean_absolute_difference": 0.006049080833595072,
+    "sd_of_difference": 0.013417697037399968,
+    "share_within_tolerance": 0.952317880794702,
+    "by_symbol": {
+      "AAPL": 0.0019968682172251014,
+      "AMZN": 0.002089152217629898,
+      "AVGO": 0.00031300299436568376,
+      "GOOGL": 0.001125133964393501,
+      "GS": -0.00037783283067654023,
+      "JPM": 0.0010158879153344322,
+      "META": 0.0012919197262175432,
+      "MSFT": 0.0021858185276843597,
+      "NVDA": -0.0005101255232015682,
+      "SPY": -0.0007447871952976808,
+      "TSLA": -5.070973596978311e-05,
+      "XOM": 0.0005402935131483319
+    },
+    "tolerance": 0.03,
+    "passes": true
+  },
+  "second_minus_first_whole": {
+    "symbol_days": 755,
+    "only_in_new": 25,
+    "only_in_old": 0,
+    "mean_difference": -0.005549364003100121,
+    "mean_absolute_difference": 0.015153831362301523,
+    "sd_of_difference": 0.027229497854861544,
+    "share_within_tolerance": 0.8874172185430463,
+    "by_symbol": {
+      "AAPL": -0.005591262664591114,
+      "AMZN": -0.007036009561945968,
+      "AVGO": -0.007319525885221611,
+      "GOOGL": -0.00815247728982181,
+      "GS": -0.0031004774461120396,
+      "JPM": -0.0038034455143807857,
+      "META": -0.006215937500268084,
+      "MSFT": -0.007023780347496453,
+      "NVDA": -0.004049562291718207,
+      "SPY": -0.000913185424554788,
+      "TSLA": -0.005183289808551694,
+      "XOM": -0.008175701310654458
+    },
+    "tolerance": 0.03,
+    "passes": true
+  }
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "at": "2026-12-07T02:42:58",
+    "name": "started",
+    "what": "Attempt 1: every frozen check passed; the downloads begin.",
+    "attempt": 1,
+    "frozen_at": "2026-12-07T02:37:07",
+    "freeze_sha256": "b068d93d8c2a0528e80a46af370e2350a61f6382bc19e19490179090ab0228a1"
+  },
+  {
+    "at": "2026-12-07T02:42:59",
+    "name": "prices",
+    "what": "Attempt 1: prices downloaded and joined to the returns on disk.",
+    "attempt": 1,
+    "to": "2026-11-20",
+    "sha256": "49069a637c07b0fef879a4b677451ffee4ae21704f9415c5fb66f1ad0cb8af1f",
+    "overlap_days": 888,
+    "largest_difference": 3.3767265581255423e-07
+  },
+  {
+    "at": "2026-12-07T02:56:48",
+    "name": "chains",
+    "what": "Attempt 1: option chains downloaded.",
+    "attempt": 1,
+    "commits": {
+      "before": "57nc856if0ef7qlf3lq99nd7pk7ncf9u",
+      "after": "57nc856if0ef7qlf3lq99nd7pk7ncf9u"
+    },
+    "symbol_days": 1794,
+    "missing_symbol_days": 54
+  },
+  {
+    "at": "2026-12-07T02:57:22",
+    "name": "stopped",
+    "what": "Attempt 1 stopped before a result was written: SystemExit: The folds are not covered: 2026-05-01 has rows for 0 of 12 symbols (at least 6 are needed). Nothing was scored."
+  },
+  {
+    "at": "2026-12-07T03:07:27",
+    "name": "started",
+    "what": "Attempt 2: every frozen check passed; the downloads begin.",
+    "attempt": 2,
+    "frozen_at": "2026-12-07T03:06:53",
+    "freeze_sha256": "07d31b3bf5663cf119e82eadc53c3c23d33c4855d6e2465d46ba8fc85352f2bf"
+  },
+  {
+    "at": "2026-12-07T03:07:28",
+    "name": "prices",
+    "what": "Attempt 2: prices downloaded and joined to the returns on disk.",
+    "attempt": 2,
+    "to": "2026-11-20",
+    "sha256": "eaef950f41101e0c54af19474f3bac12c5bdca16c16268c5d67ffeab79ff16d7",
+    "overlap_days": 888,
+    "largest_difference": 3.0880710705574743e-07
+  },
+  {
+    "at": "2026-12-07T03:08:22",
+    "name": "chains",
+    "what": "Attempt 2: option chains downloaded.",
+    "attempt": 2,
+    "commits": {
+      "before": "57nc856if0ef7qlf3lq99nd7pk7ncf9u",
+      "after": "57nc856if0ef7qlf3lq99nd7pk7ncf9u"
+    },
+    "symbol_days": 1794,
+    "missing_symbol_days": 54
+  },
+  {
+    "at": "2026-12-07T03:09:00",
+    "name": "scored",
+    "what": "Attempt 2: the folds were scored and result.json was written."
+  }
+]

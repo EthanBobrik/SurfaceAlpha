@@ -1,0 +1,78 @@
+{
+  "note": "gain = reference QLIKE minus candidate QLIKE, averaged per day. detectable = gain found with 80% power by a two-sided 5% test; detectable_corrected uses 5%/6. Rule rates are shares of the runs of three consecutive folds; the runs overlap, so the shares are rough.",
+  "floor_21d": 0.006576153468289169,
+  "detection_21d": {
+    "implied vol over HAR": {
+      "gain": 0.1315230694,
+      "se": 0.040227024,
+      "p": 0.0010773003,
+      "detectable": 0.1126994358,
+      "detectable_corrected": 0.1399851562
+    },
+    "level constant": {
+      "gain": 0.05593837,
+      "se": 0.0293264645,
+      "p": 0.056464081,
+      "detectable": 0.0821605893,
+      "detectable_corrected": 0.1020525333
+    },
+    "earnings flags, price-only model": {
+      "gain": 0.0162973971,
+      "se": 0.0073113037,
+      "p": 0.0258093444,
+      "detectable": 0.0204832403,
+      "detectable_corrected": 0.0254424485
+    },
+    "earnings flags on top of implied vol": {
+      "gain": -0.0010817985,
+      "se": 0.0009038596,
+      "p": 0.2313589015,
+      "detectable": 0.0025322397,
+      "detectable_corrected": 0.0031453216
+    }
+  },
+  "three_fold_rule": {
+    "G1 anchor vs level-adjusted HAR-RV": {
+      "runs": 26.0,
+      "mean_gain": 0.0943711842,
+      "CONFIRMED": 0.5769230769,
+      "CONSISTENT": 0.4230769231,
+      "NOT CONFIRMED": 0.0
+    },
+    "G1 anchor vs level-adjusted HAR-RV (mean difference removed)": {
+      "runs": 26.0,
+      "mean_gain": 0.0032829663,
+      "CONFIRMED": 0.0,
+      "CONSISTENT": 0.2307692308,
+      "NOT CONFIRMED": 0.7692307692
+    },
+    "G2 level constant on HAR + implied vol": {
+      "runs": 26.0,
+      "mean_gain": 0.0520774356,
+      "CONFIRMED": 0.0769230769,
+      "CONSISTENT": 0.5,
+      "NOT CONFIRMED": 0.4230769231
+    },
+    "G2 level constant on HAR + implied vol (mean difference removed)": {
+      "runs": 26.0,
+      "mean_gain": -0.0040656606,
+      "CONFIRMED": 0.0,
+      "CONSISTENT": 0.1538461538,
+      "NOT CONFIRMED": 0.8461538462
+    },
+    "known null: network vs its anchor": {
+      "runs": 26.0,
+      "mean_gain": 0.0004110467,
+      "CONFIRMED": 0.0769230769,
+      "CONSISTENT": 0.3846153846,
+      "NOT CONFIRMED": 0.5384615385
+    },
+    "known null: network vs its anchor (mean difference removed)": {
+      "runs": 26.0,
+      "mean_gain": -0.0008480125,
+      "CONFIRMED": 0.0769230769,
+      "CONSISTENT": 0.2307692308,
+      "NOT CONFIRMED": 0.6923076923
+    }
+  }
+}

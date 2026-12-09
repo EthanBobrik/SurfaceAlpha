@@ -4,19 +4,25 @@ Walk-forward cross-validation orchestrator.
 Computes fold boundaries from trading-day arrays (not calendar days), then for
 each fold:
     1. Slices train/val/test subsets from the master SurfaceAlphaDataset
-    2. Creates DataLoaders
-    3. Instantiates a fresh SurfaceAlphaModel
-    4. Trains with Trainer (early stopping, checkpointing)
-    5. Runs inference on the test subset and saves per-fold predictions
-    6. Optionally fits and evaluates all baselines on the same fold
+    2. Moves them to the device as tensors (training.batches.TensorBatches)
+    3. For every ensemble seed: builds a SurfaceAlphaModel (warm-started from the
+       previous fold's weights when training.warm_start is on), fits its input
+       standardisation and its anchor forecast on the training split, trains it
+    4. Averages the members' test forecasts and saves per-fold predictions
+    5. Optionally fits and evaluates all baselines on the same fold
 
-Fold structure (expanding mode, window sizes in trading days):
-    [train_window][embargo][val_window][test_window]
+Fold structure (window sizes in trading days):
+    [train][embargo][validation][gap][test]
     Each fold advances the test window by step_days.
+
+The target at t is realised vol over t+1 .. t+21, so the labels of the last 21
+training days are only known 21 days later. embargo_days and val_test_gap_days are
+both set to the forecast horizon: no training label overlaps the validation window,
+and no validation label (used for early stopping) overlaps the test window.
 
 Config keys (cfg["training"]["walk_forward"]):
     num_folds, train_window_days, val_window_days, test_window_days,
-    mode ("expanding"|"rolling"), embargo_days, step_days
+    mode ("expanding"|"rolling"), embargo_days, val_test_gap_days, step_days, first_test_date
 """
 
 import json
@@ -24,19 +30,23 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np 
-import pandas as pd 
+import numpy as np
+import pandas as pd
 import torch
 
 from ..models.full_model import SurfaceAlphaModel
-from .losses import SingleTaskLoss
-from .trainer import Trainer
 from ..utils.io import save_checkpoint, load_checkpoint
+from ..utils.reproductibility import set_seed
+from .batches import TensorBatches
+from .losses import SingleTaskLoss
+from .trainer import Trainer, pick_device
 from torch.utils.data import TensorDataset, DataLoader as _DL
 
 logger = logging.getLogger(__name__)
 
 import wandb
+
+SCALED_INPUTS = ('surface', 'returns', 'vol_history', 'market_state')
 
 @dataclass
 class FoldSpec:
@@ -65,6 +75,7 @@ class WalkForwardOrchestrator:
         self.root = Path(output_dir) if output_dir else Path('.')
         (self.root / "outputs" / "predictions").mkdir(parents=True, exist_ok=True)
         (self.root / "outputs" / "checkpoints").mkdir(parents=True, exist_ok=True)
+        self._boosting_cache = None
 
     def compute_fold_specs(self) -> list[FoldSpec]:
         """
@@ -85,8 +96,22 @@ class WalkForwardOrchestrator:
         step = int(wf.get('step_days', 63))
         num_folds = int(wf.get('num_folds', 8))
         mode = wf.get('mode', 'expanding')
+        gap = int(wf.get('val_test_gap_days', 0))     # days left out between validation and test
 
-        base = train_w + embargo + val_w
+        base = train_w + embargo + val_w + gap
+
+        # Optional: pin the first test day to a calendar date. Without it the test windows are
+        # counted from the first date in the data, so adding older history would silently move
+        # every test window earlier. With it, extra history only makes the training set longer.
+        first_test_date = wf.get('first_test_date')
+        if first_test_date:
+            pinned = int(np.searchsorted(np.array(dates, dtype='datetime64[D]'), np.datetime64(str(first_test_date))))
+            if pinned < base:
+                raise ValueError(
+                    f"walk_forward.first_test_date={first_test_date} leaves {pinned} trading days of history; "
+                    f"train + embargo + validation + gap need {base}."
+                )
+            base = pinned
 
         specs = []
         for k in range(num_folds):
@@ -99,7 +124,7 @@ class WalkForwardOrchestrator:
                 )
                 break
 
-            val_end_idx = test_start_idx - 1
+            val_end_idx = test_start_idx - gap - 1
             val_start_idx = val_end_idx - val_w + 1
             embargo_end_idx = val_start_idx - 1
             emb_start_idx = embargo_end_idx - embargo + 1
@@ -123,21 +148,15 @@ class WalkForwardOrchestrator:
             ))  
         return specs
 
-    def _make_loaders(self, train_ds, val_ds, test_ds) -> tuple:
-        dl_cfg = self.cfg_train.get('dataloader', {})
-        kwargs = dict(
-            batch_size = int(self.cfg_train.get('batch_size', 64)),
-            num_workers = int(dl_cfg.get('num_workers',4)),
-            pin_memory = bool(dl_cfg.get('pin_memory', True)) 
-        )
-        pf = dl_cfg.get('prefetch_factor', 2)
-        if kwargs['num_workers'] > 0:
-            kwargs['prefetch_factor'] = int(pf)
-
-        train_loader = _DL(train_ds, shuffle=True, **kwargs)
-        val_loader = _DL(val_ds, shuffle=False, **kwargs)
-        test_loader = _DL(test_ds, shuffle = False, **kwargs)
-        return train_loader, val_loader, test_loader
+    def saved_predictions(self, start_fold: int = 0, end_fold: int | None = None) -> list[Path]:
+        """
+        Prediction files already in the output folder for the folds run(start_fold, end_fold)
+        would produce. A run that must happen once (the holdout) checks this is empty first.
+        """
+        folds = [s.fold_idx for s in self.compute_fold_specs()
+                 if s.fold_idx >= start_fold and (end_fold is None or s.fold_idx < end_fold)]
+        paths = (self.root / 'outputs' / 'predictions' / f'fold_{k}_test_preds.parquet' for k in folds)
+        return [p for p in paths if p.exists()]
 
     def _collect_baseline_data(self, dataset) -> dict:
         """Extract flat arrays from a dataset for baseline models.
@@ -150,36 +169,38 @@ class WalkForwardOrchestrator:
             surfaces         (N, C, H, W)
             vol_histories    (N, vh_dim)
             market_states    (N, ms_dim)
+            anchors          (N, 8) per-symbol trailing RV terms and surface factors
             dates, symbols   lists of str
         """
-        trailing_log_rv, forward_rv, log_returns_series = [], [], []
-        returns_tensors, surfaces, vol_histories, market_states = [], [], [], []
-        dates, symbols = [], []
-
-        for i in range(len(dataset)):
-            item = dataset[i]
-            ret = item['returns'].numpy()  # (L, F): [log_ret, rv5, rv10, rv21, jump, beta]
-            rv21 = float(ret[-1, 3])
-            trailing_log_rv.append(np.log(max(rv21, 1e-10)))
-            forward_rv.append(float(item['target_rv']))
-            log_returns_series.append(float(ret[-1, 0]))
-            returns_tensors.append(ret)
-            surfaces.append(item['surface'].numpy())
-            vol_histories.append(item['vol_history'].numpy())
-            market_states.append(item['market_state'].numpy())
-            dates.append(item['meta']['date'])
-            symbols.append(item['meta']['symbol'])
-
+        returns = dataset.arrays('returns')   # (N, L, F): [log_ret, rv5, rv10, rv21, jump, beta]
         return {
-            'trailing_log_rv': np.array(trailing_log_rv, dtype=np.float32),
-            'forward_rv': np.array(forward_rv, dtype=np.float32),
-            'log_returns': np.array(log_returns_series, dtype=np.float32),
-            'returns_tensors': np.stack(returns_tensors, axis=0),
-            'surfaces': np.stack(surfaces, axis=0),
-            'vol_histories': np.stack(vol_histories, axis=0),
-            'market_states': np.stack(market_states, axis=0),
-            'dates': dates,
-            'symbols': symbols,
+            'trailing_log_rv': np.log(np.maximum(returns[:, -1, 3], 1e-10)).astype(np.float32),
+            'forward_rv': dataset.arrays('targets')[:, 0].astype(np.float32),
+            'log_returns': returns[:, -1, 0].astype(np.float32),
+            'returns_tensors': returns,
+            'surfaces': dataset.arrays('surface'),
+            'vol_histories': dataset.arrays('vol_history'),
+            'market_states': dataset.arrays('market_state'),
+            'anchors': dataset.arrays('anchors'),
+            'dates': dataset.index['date'].astype(str).tolist(),
+            'symbols': dataset.index['symbol'].astype(str).tolist(),
+        }
+
+    def _deep_ts_settings(self) -> dict:
+        """Training budget of the deep_ts baselines (training.baselines.deep_ts_training).
+
+        Kept apart from the main model's settings. Those suit a network that starts at
+        the anchor forecast; with them the LSTM got too few steps to reach even the
+        level of the target.
+        """
+        s = self.cfg_train.get('baselines', {}).get('deep_ts_training') or {}
+        return {
+            'learning_rate': float(s.get('learning_rate', 3e-4)),
+            'weight_decay': float(s.get('weight_decay', 0.01)),
+            'batch_size': int(s.get('batch_size', 256)),
+            'num_epochs': int(s.get('num_epochs', 100)),
+            'patience': int(s.get('patience', 10)),
+            'min_delta': float(s.get('min_delta', 1e-4)),
         }
 
     def _train_deep_ts(
@@ -204,29 +225,33 @@ class WalkForwardOrchestrator:
         X_val = torch.from_numpy(train_returns[split:]).float()
         y_val = torch.from_numpy(train_targets[split:]).float()
 
-        bs = int(self.cfg_train.get('batch_size', 64))
+        settings = self._deep_ts_settings()
+        bs = settings['batch_size']
         train_loader = _DL(TensorDataset(X_tr, y_tr), batch_size=bs, shuffle=True)
         val_loader = _DL(TensorDataset(X_val, y_val), batch_size=bs, shuffle=False)
 
+        # start at the mean of the training targets instead of 0 (log RV sits around -2.7)
+        with torch.no_grad():
+            model.head.bias.fill_(float(y_tr.mean()))
+
         loss_fn = SingleTaskLoss(float(self.cfg_train.get('huber_delta', 1.0)))
-        opt_cfg = self.cfg_train.get('optimizer', {})
         optimizer = torch.optim.AdamW(
             model.parameters(),
-            lr=float(opt_cfg.get('learning_rate', 3e-4)),
-            weight_decay=float(opt_cfg.get('weight_decay', 0.01)),
+            lr=settings['learning_rate'],
+            weight_decay=settings['weight_decay'],
         )
         model = model.to(device)
 
-        num_epochs = int(self.cfg_train.get('num_epochs', 1000))
+        num_epochs = settings['num_epochs']
         clip_norm  = float(self.cfg_train.get('gradient_clip_norm', 1.0))
-        es_cfg = self.cfg_train.get('early_stopping', {})
-        patience = int(es_cfg.get('patience', 100))
-        min_delta = float(es_cfg.get('min_delta', 1e-4))
+        patience = settings['patience']
+        min_delta = settings['min_delta']
 
         ckpt_dir = (self.root / 'outputs' / 'checkpoints' / 'baselines'
                     / f'fold_{fold_idx}' / name)
         ckpt_dir.mkdir(parents=True, exist_ok=True)
         ckpt_path = ckpt_dir / 'best.pt'
+        ckpt_path.unlink(missing_ok=True)     # never reload a checkpoint left by an earlier run
 
         best_val = float('inf')
         patience_ctr = 0
@@ -273,20 +298,27 @@ class WalkForwardOrchestrator:
         X = torch.from_numpy(test_returns).float().to(device)
         return model(X).cpu().numpy()
 
+    def _boosting_features(self, build_boosting_features) -> pd.DataFrame:
+        """Hand-made features for every sample of the dataset, built once and sliced per fold."""
+        if self._boosting_cache is None:
+            data = self._collect_baseline_data(self.dataset)
+            self._boosting_cache = pd.DataFrame([
+                build_boosting_features(data['surfaces'][i], data['returns_tensors'][i],
+                                        data['vol_histories'][i], data['market_states'][i])
+                for i in range(len(data['forward_rv']))
+            ])
+        return self._boosting_cache
+
     def _run_baselines(self, train_ds, test_ds, fold_idx: int) -> None:
         """Fit all enabled baselines on train_ds, predict on test_ds, save parquet."""
         cfg_bl = self.cfg_train.get('baselines', {})
-        enabled = [k for k in ('persistence', 'har_rv', 'garch', 'boosting', 'deep_ts')
+        enabled = [k for k in ('persistence', 'har_rv', 'har_iv', 'garch', 'boosting', 'deep_ts')
                    if cfg_bl.get(k, False)]
         if not enabled:
             return
 
-        if torch.cuda.is_available():
-            device = torch.device('cuda')
-        elif torch.backends.mps.is_available():
-            device = torch.device('mps')
-        else:
-            device = torch.device('cpu')
+        device = pick_device()
+        set_seed(int(self.cfg.get('seed', 42)) + fold_idx)
 
         logger.info('Fold %d | fitting baselines: %s', fold_idx, enabled)
         train = self._collect_baseline_data(train_ds)
@@ -306,15 +338,29 @@ class WalkForwardOrchestrator:
             records['persistence'] = bl.predict(test['trailing_log_rv']).tolist()
             logger.info('Fold %d | persistence done', fold_idx)
 
-        # HAR-RV: OLS on [log_rv_1d, log_rv_5d_avg, log_rv_21d_avg] → log(RV)
+        # HAR on each symbol's own trailing realised vol (5 / 21 / 63 days and |r_t|), and the
+        # same with 21-day implied vol added. The *_adj columns add the QLIKE level shift
+        # fitted on the training split, so they are judged on QLIKE at their best level
+        # (har_iv_adj is the model's own anchor forecast).
+        from ..baselines.har_rv import HAR_TIERS, HAR_IV_TIERS, HARRVBaseline, TieredOLS, qlike_level_shift
+        for name, tiers in (('har_rv', HAR_TIERS), ('har_iv', HAR_IV_TIERS)):
+            if name not in enabled:
+                continue
+            ols = TieredOLS(tiers).fit(train['anchors'], train['forward_rv'])
+            preds = ols.predict(test['anchors'])
+            shift = qlike_level_shift(ols.predict(train['anchors']), train['forward_rv'])
+            records[name] = preds.astype(np.float32).tolist()
+            records[f'{name}_adj'] = (preds + shift).astype(np.float32).tolist()
+            logger.info('Fold %d | %s done (QLIKE level shift %.3f)', fold_idx, name, shift)
+
+        # The HAR column of the runs up to V5, kept so old and new tables can be compared. Its
+        # 5- and 21-row averages run over the pooled panel (rows of different symbols), so it is
+        # not a HAR model of any one stock.
         if 'har_rv' in enabled:
-            from ..baselines.har_rv import HARRVBaseline
             bl = HARRVBaseline()
             bl.fit(train['trailing_log_rv'], train['forward_rv'])
             X_test = bl._build_features(test['trailing_log_rv'])
-            preds = bl.reg.predict(X_test).astype(np.float32)
-            records['har_rv'] = preds.tolist()
-            logger.info('Fold %d | HAR-RV done (train R²=%.3f)', fold_idx, bl.train_r2_ or 0.0)
+            records['har_rv_pooled'] = bl.reg.predict(X_test).astype(np.float32).tolist()
 
         # GARCH(1,1): fit on training log-return series, predict h-step-ahead vol
         if 'garch' in enabled:
@@ -337,26 +383,9 @@ class WalkForwardOrchestrator:
         if 'boosting' in enabled:
             from ..baselines.boosting import BoostingBaseline, build_boosting_features
             try:
-                train_rows = [
-                    build_boosting_features(
-                        train['surfaces'][i],
-                        train['returns_tensors'][i],
-                        train['vol_histories'][i],
-                        train['market_states'][i],
-                    )
-                    for i in range(len(train['forward_rv']))
-                ]
-                test_rows = [
-                    build_boosting_features(
-                        test['surfaces'][i],
-                        test['returns_tensors'][i],
-                        test['vol_histories'][i],
-                        test['market_states'][i],
-                    )
-                    for i in range(n_test)
-                ]
-                train_feat_df = pd.DataFrame(train_rows)
-                test_feat_df  = pd.DataFrame(test_rows)
+                features = self._boosting_features(build_boosting_features)
+                train_feat_df = features.iloc[train_ds.positions].reset_index(drop=True)
+                test_feat_df  = features.iloc[test_ds.positions].reset_index(drop=True)
                 bl = BoostingBaseline()
                 bl.fit(train_feat_df, train['forward_rv'])
                 records['boosting'] = bl.predict(test_feat_df).tolist()
@@ -399,59 +428,87 @@ class WalkForwardOrchestrator:
         pd.DataFrame(records).to_parquet(path, index=False)
         logger.info('Fold %d | saved baseline predictions -> %s', fold_idx, path)
 
+    # ── ensemble members ──
+
+    def _seeds(self) -> list[int]:
+        """Seeds of the ensemble members: training.ensemble.seeds when enabled, else the project seed."""
+        ens = self.cfg_train.get('ensemble', {})
+        if ens.get('enabled', False):
+            seeds = [int(s) for s in ens.get('seeds', [])][:int(ens.get('num_members', len(ens.get('seeds', []))))]
+            if seeds:
+                return seeds
+        return [int(self.cfg.get('seed', 42))]
+
+    @staticmethod
+    def _ckpt_name(member: int, seed: int) -> str:
+        """best.pt for the first member (the file the explain scripts load), best_seed<seed>.pt for the rest."""
+        return 'best.pt' if member == 0 else f'best_seed{seed}.pt'
+
+    def _previous_weights(self, fold_idx: int, ckpt_name: str) -> dict | None:
+        """Weights the given member ended fold_idx with, read from its checkpoint (None if there is none)."""
+        path = self.root / 'outputs' / 'checkpoints' / f'fold_{fold_idx}' / ckpt_name
+        if fold_idx < 0 or not path.exists():
+            return None
+        return torch.load(path, map_location='cpu', weights_only=False)['model_state_dict']
+
     @torch.no_grad()
-    def _collect_predictions(self, model, loader, device) -> pd.DataFrame:
-        """Run model on loader and collect per-sample predictions."""
+    def _predict(self, model, batches) -> dict[str, np.ndarray]:
+        """Model outputs for every sample of an unshuffled split, as numpy arrays."""
         model.eval()
-        records = []
-        for batch in loader:
-            surface = batch['surface'].to(device)
-            returns = batch['returns'].to(device)
-            vol_history = batch['vol_history'].to(device)
-            market_state = batch['market_state'].to(device)
+        keys = ('rv_forecast', 'rv_anchor', 'tail_prob', 'gate_weights', 'expert_preds')
+        parts = {key: [] for key in keys}
+        for batch in batches:
+            outputs = model(batch['surface'], batch['returns'], batch['vol_history'], batch['market_state'],
+                            anchors=batch['anchors'], regime=batch['target_regime'])
+            for key in keys:
+                parts[key].append(outputs[key].float().cpu().numpy())
+        return {key: np.concatenate(values) for key, values in parts.items()}
 
-            outputs = model(surface, returns, vol_history, market_state)
+    @staticmethod
+    def _assemble_predictions(test_ds, members: list[dict], seeds: list[int], num_regimes: int = 6) -> pd.DataFrame:
+        """
+        One row per test sample. rv_pred / tail_prob / gate_k / expert_k are the average over
+        the ensemble members; rv_pred_seed<seed> keeps each member's own forecast.
 
-            rv_forecast = outputs['rv_forecast'].cpu().numpy()
-            tail_prob = outputs['tail_prob'].cpu().numpy()
-            regime_probs = outputs['regime_probs'].cpu().numpy()
-            expert_preds = outputs['expert_preds'].cpu().numpy()
-
-            target_rv = batch['target_rv'].numpy()
-            target_tail = batch['target_tail'].numpy()
-            target_regime = batch['target_regime'].numpy()
-            dates = batch['meta']['date']
-            symbols = batch['meta']['symbol']
-
-            for i in range(len(rv_forecast)):
-                row = {
-                    'date': dates[i],
-                    'symbol': symbols[i],
-                    'rv_pred': float(rv_forecast[i]),
-                    'tail_prob': float(tail_prob[i]),
-                    'regime_pred': int(regime_probs[i].argmax()),
-                    'target_rv': float(target_rv[i]),
-                    'target_tail': int(target_tail[i]),
-                    'target_regime': int(target_regime[i]),
-                }
-                for k in range(regime_probs.shape[1]):
-                    row[f'p_regime_{k}'] = float(regime_probs[i,k])
-                for k in range(expert_preds.shape[1]):
-                    row[f'expert_{k}'] = float(expert_preds[i,k])
-                records.append(row)
-
-        return pd.DataFrame(records)
+        p_regime_k is 1 for the sample's rule-based regime and 0 elsewhere: the regime is known
+        on the sample date and is an input of the model, no longer a prediction.
+        """
+        targets = test_ds.arrays('targets')
+        regime = targets[:, 2].astype(int)
+        stack = {key: np.stack([m[key] for m in members]) for key in members[0]}
+        df = pd.DataFrame({
+            'date': test_ds.index['date'].astype(str).to_numpy(),
+            'symbol': test_ds.index['symbol'].astype(str).to_numpy(),
+            'rv_pred': stack['rv_forecast'].mean(axis=0),
+            'rv_pred_std': stack['rv_forecast'].std(axis=0),
+            'rv_anchor': stack['rv_anchor'].mean(axis=0),
+            'tail_prob': stack['tail_prob'].mean(axis=0),
+            'regime_pred': regime,
+            'target_rv': targets[:, 0],
+            'target_tail': targets[:, 1].astype(int),
+            'target_regime': regime,
+        })
+        for seed, member in zip(seeds, members):
+            df[f'rv_pred_seed{seed}'] = member['rv_forecast']
+        for k in range(num_regimes):
+            df[f'p_regime_{k}'] = (regime == k).astype(np.float32)
+        for k in range(stack['gate_weights'].shape[2]):
+            df[f'gate_{k}'] = stack['gate_weights'].mean(axis=0)[:, k]
+        for k in range(stack['expert_preds'].shape[2]):
+            df[f'expert_{k}'] = stack['expert_preds'].mean(axis=0)[:, k]
+        return df
 
     def run(self, start_fold: int = 0, end_fold: int | None = None) -> list[dict]:
         """
         Execute walk-forward folds. Returns list of per-fold result dicts.
 
         Args:
-            start_fold: first fold index to run (inclusive). Use to resume after failure.
+            start_fold: first fold index to run (inclusive). Use to resume after failure;
+                        with warm_start the previous fold's checkpoints are read back.
             end_fold: last fold index to run (exclusive). None means run all remaining folds.
 
         Each result dict:
-            {fold_idx, train_start, test_end, best_val_loss,
+            {fold_idx, train_start, test_end, best_val_loss, members,
              n_test_samples, predictions_path}
         """
         fold_specs = self.compute_fold_specs()
@@ -467,12 +524,16 @@ class WalkForwardOrchestrator:
             reinit=True
         )
 
-        if torch.cuda.is_available():
-            device = torch.device('cuda')
-        elif torch.backends.mps.is_available():
-            device = torch.device('mps')
-        else:
-            device = torch.device('cpu')
+        device = pick_device()
+        seeds = self._seeds()
+        batch_size = int(self.cfg_train.get('batch_size', 64))
+        warm = self.cfg_train.get('warm_start', {})
+        warm_enabled = bool(warm.get('enabled', False))
+        warm_overrides = {name: warm[name] for name in ('num_epochs', 'patience', 'learning_rate')
+                          if warm.get(name) is not None}
+        logger.info('Ensemble seeds: %s | warm start: %s', seeds, warm_enabled)
+
+        weights: dict[int, dict] = {}     # seed -> weights the member ended the previous fold with
         all_results = []
 
         for spec in fold_specs:
@@ -493,32 +554,52 @@ class WalkForwardOrchestrator:
                 k, len(train_ds), len(val_ds), len(test_ds),
             )
 
-            # dataloaders 
-            train_loader, val_loader, test_loader = self._make_loaders(train_ds, val_ds, test_ds)
+            train_batches = TensorBatches(train_ds, batch_size, device, shuffle=True)
+            val_batches = TensorBatches(val_ds, batch_size, device)
+            test_batches = TensorBatches(test_ds, batch_size, device)
+            scaler_inputs = [train_ds.arrays(name) for name in SCALED_INPUTS]
+            train_anchors, train_target = train_ds.arrays('anchors'), train_ds.arrays('targets')[:, 0]
 
-            # fresh model (new weights for each fold)
-            model = SurfaceAlphaModel(self.cfg)
-            logger.info('Fold %d | params: %s', k , model.count_parameters())
+            members, member_info = [], []
+            for i, seed in enumerate(seeds):
+                set_seed(seed * 1000 + k)
+                train_batches.reseed(seed * 1000 + k)
+                ckpt_name = self._ckpt_name(i, seed)
 
-            # class weights for regime head (computed from training split)
-            regime_weights = train_ds.get_regime_weights()
-            logger.info('Fold %d | regime class weights: %s', k, regime_weights.tolist())
+                model = SurfaceAlphaModel(self.cfg)
+                previous = None
+                if warm_enabled:
+                    previous = weights.get(seed) or self._previous_weights(k - 1, ckpt_name)
+                if previous is not None:
+                    model.load_state_dict(previous)
+                if i == 0:
+                    logger.info('Fold %d | params: %s', k, model.count_parameters())
 
-            # train
-            trainer = Trainer(
-                cfg = self.cfg,
-                model=model,
-                train_loader=train_loader,
-                val_loader=val_loader,
-                fold_idx=k,
-                output_dir=str(self.root),
-                model_type='full',
-                regime_class_weights=regime_weights,
-            )
-            best_val_loss = trainer.fit()
+                # input standardisation and anchor forecast from the training split only
+                # (both are saved inside the checkpoint)
+                model.input_scaler.fit(*scaler_inputs)
+                model.anchor.fit(train_anchors, train_target)
 
-            # collect test-set predictions
-            preds_df = self._collect_predictions(model, test_loader, device)
+                trainer = Trainer(
+                    cfg=self.cfg, model=model,
+                    train_loader=train_batches, val_loader=val_batches,
+                    fold_idx=k, output_dir=str(self.root), model_type='full', ckpt_name=ckpt_name,
+                    **(warm_overrides if previous is not None else {}),
+                )
+                best_val = trainer.fit(keep_initial=previous is not None)
+                weights[seed] = {name: t.detach().cpu().clone() for name, t in model.state_dict().items()}
+
+                members.append(self._predict(model, test_batches))
+                member_info.append({
+                    'seed': seed, 'warm_started': previous is not None, 'best_val_vol_loss': best_val,
+                    'best_epoch': trainer.best_epoch, 'epochs_run': trainer.epochs_run,
+                    'anchor_level_shift': float(model.anchor.level_shift),
+                })
+                logger.info('Fold %d | seed %d | best val vol loss %.4f at epoch %d (%d run)',
+                            k, seed, best_val, trainer.best_epoch, trainer.epochs_run)
+
+            # ensemble test-set predictions
+            preds_df = self._assemble_predictions(test_ds, members, seeds)
             preds_path = (
                 self.root / 'outputs' / 'predictions' / f'fold_{k}_test_preds.parquet'
             )
@@ -532,9 +613,14 @@ class WalkForwardOrchestrator:
                 'fold_idx': k,
                 'train_start': spec.train_start,
                 'train_end': spec.train_end,
+                'val_start': spec.val_start,
+                'val_end': spec.val_end,
                 'test_start': spec.test_start,
                 'test_end': spec.test_end,
-                'best_val_loss': best_val_loss,
+                'n_train_samples': len(train_ds),
+                'best_val_loss': float(np.mean([m['best_val_vol_loss'] for m in member_info])),
+                'members': member_info,
+                'regime_is_input': True,
                 'n_test_samples': len(preds_df),
                 'predictions_path': str(preds_path)
             }
@@ -548,7 +634,6 @@ class WalkForwardOrchestrator:
 
         if wandb.run is not None:
             wandb.finish()
-        
+
         logger.info('Walk forward complete. %d folds run.', len(all_results))
         return all_results
-

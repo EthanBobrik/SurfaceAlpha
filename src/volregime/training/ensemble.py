@@ -1,139 +1,116 @@
 """
-Deep ensemble support (Phase 7 feature — disabled by default).
+Deep ensemble of one walk-forward fold.
 
-When ensemble.enabled: true in training.yaml, train N independent models
-with different seeds and combine their predictions at inference time.
+WalkForwardOrchestrator trains one SurfaceAlphaModel per seed in every fold
+(cfg["training"]["ensemble"]: enabled, num_members, seeds) and saves the average of
+their forecasts. FoldEnsemble loads those members back for inference:
 
-FoldEnsemble:
-    - Loads all member checkpoints for a given fold
-    - Computes mean (and optionally std) of rv_forecast across members
-    - std is used for confidence_scaling in the portfolio overlay
+    outputs/checkpoints/fold_<k>/best.pt             first member
+    outputs/checkpoints/fold_<k>/best_seed<seed>.pt  the others
 
-Config keys (cfg["training"]["ensemble"]):
-    enabled, num_members, seeds
+Each checkpoint carries its own input standardisation and anchor forecast, so the
+members take RAW inputs.
 """
 
 import logging
 from pathlib import Path
 
-
-import numpy as np 
 import torch
-import torch.nn as nn 
+import torch.nn as nn
 
 from ..models.full_model import SurfaceAlphaModel
-from ..utils.io import load_checkpoint
-from ..utils.reproductibility import set_seed
+from .trainer import pick_device
 
 logger = logging.getLogger(__name__)
 
+AVERAGED = ('rv_forecast', 'rv_anchor', 'rv_residual', 'tail_prob', 'gate_weights', 'regime_probs', 'expert_preds')
+
+
+class MeanEnsemble(nn.Module):
+    """
+    The average of the members as one module, with a member's call signature and outputs.
+
+    Unlike FoldEnsemble.predict it keeps the graph, so gradients reach the inputs: the
+    attribution code (explain/) uses it to explain the forecast that was actually saved.
+    """
+
+    def __init__(self, members):
+        super().__init__()
+        members = list(members)
+        if not members:
+            raise ValueError("MeanEnsemble needs at least one member")
+        self.members = nn.ModuleList(members)
+
+    def forward(self, surface: torch.Tensor, returns: torch.Tensor, vol_history: torch.Tensor,
+                market_state: torch.Tensor, anchors: torch.Tensor | None = None,
+                regime: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
+        outputs = [member(surface, returns, vol_history, market_state, anchors=anchors, regime=regime)
+                   for member in self.members]
+        return {key: torch.stack([out[key] for out in outputs]).mean(dim=0) for key in AVERAGED}
+
+
 class FoldEnsemble:
     """
-    Ensemble of independently-trained SurfaceAlphaModel instances.
-
     Usage:
-        ensemble = FoldEnsemble(cfg, fold_idx=0, output_dir=".")
+        ensemble = FoldEnsemble(cfg, fold_idx=0, output_dir="runs/liquid_core_v6")
         ensemble.load_members()
-
-        # Single-sample inference
-        outputs = ensemble.predict(surface, returns, vol_history, market_state)
-        # outputs["rv_forecast"] = ensemble mean
-        # outputs["rv_forecast_std"] = ensemble std (uncertainty)
+        outputs = ensemble.predict(surface, returns, vol_history, market_state, anchors=anchors, regime=regime)
+        # outputs["rv_forecast"]     = ensemble mean
+        # outputs["rv_forecast_std"] = spread between the members
     """
-    def __init__(self, cfg: dict, fold_idx: int =0, output_dir: str | None = None):
+
+    def __init__(self, cfg: dict, fold_idx: int = 0, output_dir: str | None = None,
+                 device: str | torch.device | None = None):
         self.cfg = cfg
         self.fold_idx = fold_idx
         self.root = Path(output_dir) if output_dir else Path('.')
-        self.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.device = torch.device(device) if device is not None else pick_device()
         self.members: list[nn.Module] = []
 
-        ens_cfg = cfg.get('training', {}).get('ensemble',{})
-        self.enabled = bool(ens_cfg.get('enabled', False))
-        self.num_members = int(ens_cfg.get('num_members', 5))
-        self.seeds = list(ens_cfg.get('seeds', [42, 123, 456, 789, 1024]))
-
-    def train_members(self, train_loader, val_loader) -> None:
-        """
-        Train each ensemble member with its own seed.
-        Call this instead of the standard Trainer if ensemble is enabled.
-        """
-        from .trainer import Trainer
-
-        if not self.enabled:
-            logger.info("Ensemble disabled - skipping member training")
-            return
-        
-        for m in range(self.num_members):
-            seed = self.seeds[m] if m < len(self.seeds) else m * 100 + 42
-            set_seed(seed)
-
-            logger.info('Fold %d | Ensemble member %d (seed= %d)', self.fold_idx, m, seed)
-            
-            model = SurfaceAlphaModel(self.cfg).to(self.device)
-            trainer = Trainer(
-                cfg = self.cfg, 
-                model=model,
-                train_loader=train_loader,
-                val_loader=val_loader,
-                fold_idx=self.fold_idx,
-                output_dir= str(
-                    self.root / 'outputs' / 'checkpoints' / f'fold_{self.fold_idx}' / f'member_{m}'
-                ),
-                model_type='full'
-            ) 
-            trainer.fit()
-            self.members.append(model)
+    def checkpoint_paths(self) -> list[Path]:
+        """Member checkpoints of this fold: best.pt first, then best_seed*.pt in name order."""
+        folder = self.root / 'outputs' / 'checkpoints' / f'fold_{self.fold_idx}'
+        first = folder / 'best.pt'
+        return ([first] if first.exists() else []) + sorted(folder.glob('best_seed*.pt'))
 
     def load_members(self) -> None:
-        """Load all member checkpoints for this fold from disk."""
-        for m in range(self.num_members):
-            ckpt_path = (self.root / 'outputs' / 'checkpoints' / f'fold_{self.fold_idx}' / f'member_{m}')
-            if not ckpt_path.exists():
-                logger.warning("Member %d checkpoint not found: %s", m, ckpt_path)
-                continue
+        """Load every member checkpoint of this fold from disk."""
+        self.members = []
+        for path in self.checkpoint_paths():
+            state = torch.load(path, map_location=self.device, weights_only=False)['model_state_dict']
+            if not any(key.startswith('anchor.') for key in state):
+                raise ValueError(
+                    f"{path} was trained before V6 (it has no anchor forecast). "
+                    "This code loads V6 checkpoints only: retrain the run, or check out the commit it was trained with."
+                )
             model = SurfaceAlphaModel(self.cfg).to(self.device)
-            load_checkpoint(ckpt_path, model)
+            model.load_state_dict(state)
+            if not bool(model.anchor.fitted):
+                raise ValueError(f"{path}: the anchor is not fitted, so the checkpoint is not a trained model.")
             model.eval()
             self.members.append(model)
+        if not self.members:
+            raise FileNotFoundError(f"No checkpoints for fold {self.fold_idx} under {self.root / 'outputs' / 'checkpoints'}")
         logger.info('Fold %d | Loaded %d ensemble members.', self.fold_idx, len(self.members))
 
-    @torch.no_grad()
-    def predict(self, surface: torch.Tensor, returns: torch.Tensor, vol_history: torch.Tensor, market_state: torch.Tensor) -> dict[str, torch.Tensor]:
-        """
-        Ensemble forward pass — average predictions across all members.
-
-        Returns dict with same keys as SurfaceAlphaModel.forward(), plus:
-            rv_forecast_std: (batch,) — std of rv_forecast across members
-            tail_prob_std:   (batch,) — std of tail_prob across members
-        """
+    def as_module(self) -> MeanEnsemble:
+        """The loaded members as one differentiable module (their average)."""
         if not self.members:
-            raise RuntimeError("No members loaded. Call load_members() first.")
+            raise RuntimeError("FoldEnsemble.as_module called before load_members()")
+        return MeanEnsemble(self.members)
 
-        all_rv, all_tail, all_regime, all_expert = [], [], [], []
-
-        for model in self.members:
-            out = model(
-                surface.to(self.device),
-                returns.to(self.device),
-                vol_history.to(self.device),
-                market_state.to(self.device),
-            )
-            all_rv.append(out['rv_forecast'])
-            all_tail.append(out['tail_prob'])
-            all_regime.append(out['regime_probs'])
-            all_expert.append(out['expert_preds'])
-
-        rv_stack = torch.stack(all_rv, dim=0)
-        tail_stack = torch.stack(all_tail, dim=0)
-        regime_stack = torch.stack(all_regime, dim=0)
-        expert_stack = torch.stack(all_expert, dim=0)
-
-        return {
-            'rv_forecast': rv_stack.mean(dim=0),
-            'rv_forecast_std': rv_stack.std(dim=0),
-            'tail_prob': tail_stack.mean(dim=0),
-            'tail_prob_std': tail_stack.std(dim=0),
-            'regime_probs': regime_stack.mean(dim=0),
-            'expert_preds': expert_stack.mean(dim=0),
-            'regime_logits': torch.zeros_like(regime_stack.mean(dim=0))
-        }
+    @torch.no_grad()
+    def predict(self, surface: torch.Tensor, returns: torch.Tensor, vol_history: torch.Tensor,
+                market_state: torch.Tensor, anchors: torch.Tensor | None = None,
+                regime: torch.Tensor | None = None) -> dict[str, torch.Tensor]:
+        """Average of the members' outputs, plus rv_forecast_std (their spread)."""
+        if not self.members:
+            raise RuntimeError("FoldEnsemble.predict called before load_members()")
+        inputs = [t.to(self.device) for t in (surface, returns, vol_history, market_state)]
+        extra = {name: (t.to(self.device) if t is not None else None)
+                 for name, t in (('anchors', anchors), ('regime', regime))}
+        outputs = [member(*inputs, **extra) for member in self.members]
+        result = {key: torch.stack([out[key] for out in outputs]).mean(dim=0) for key in AVERAGED}
+        forecasts = torch.stack([out['rv_forecast'] for out in outputs])
+        result['rv_forecast_std'] = forecasts.std(dim=0, unbiased=False)   # as in the saved rv_pred_std
+        return result

@@ -31,7 +31,8 @@ TINY_CFG = {
             "tail_head":   {"hidden_dim": 16, "num_layers": 1},
             "regime_head": {"num_regimes": 6, "hidden_dim": 16, "num_layers": 1},
         },
-        "regime_moe": {"num_experts": 6, "expert_hidden_dim": 8, "expert_num_layers": 1},
+        # experts start at zero by default, which makes every gradient of an untrained model zero
+        "regime_moe": {"num_experts": 6, "expert_hidden_dim": 8, "expert_num_layers": 1, "zero_init": False},
     }
 }
 
@@ -68,9 +69,13 @@ class TestConstants:
 
 
 class TestNormalise:
-    def test_min_zero_max_one(self):
+    def test_the_largest_cell_is_one_and_ratios_are_kept(self):
+        """Scaling by the maximum only: a cell with a fifth of the top saliency reads 0.2, not 0."""
         n = _normalize(np.array([[1.0, 3.0], [2.0, 5.0]]))
-        assert np.isclose(n.min(), 0.0) and np.isclose(n.max(), 1.0)
+        assert np.allclose(n, [[0.2, 0.6], [0.4, 1.0]])
+
+    def test_an_all_zero_map_stays_zero(self):
+        assert np.array_equal(_normalize(np.zeros((4, 5))), np.zeros((4, 5)))
 
     def test_constant_no_crash(self):
         assert np.all(np.isfinite(_normalize(np.ones((4, 5)))))
@@ -83,6 +88,14 @@ class TestToPatchGrid:
     def test_in_range(self):
         pg = _to_patch_grid(np.random.rand(12, 20))
         assert pg.min() >= 0.0 and pg.max() <= 1.0 + 1e-6
+
+    def test_a_patch_with_half_the_top_saliency_reads_a_half(self):
+        heatmap = np.full((12, 20), 0.25)
+        heatmap[0:3, 0:4] = 1.0                       # the top patch
+        heatmap[3:6, 4:8] = 0.5
+        grid = _to_patch_grid(heatmap)
+        assert grid[0, 0] == pytest.approx(1.0) and grid[1, 1] == pytest.approx(0.5)
+        assert grid[3, 4] == pytest.approx(0.25)      # the weakest patch is not pushed to zero
 
 
 class TestUpsamplePatchToSurface:
@@ -143,11 +156,16 @@ class TestForwardTransformerWithAttn:
 
 
 class TestGradientSaliency:
-    @pytest.mark.parametrize("output", ["rv_forecast", "tail_prob", "regime_3"])
+    @pytest.mark.parametrize("output", ["rv_forecast", "rv_residual", "tail_prob"])
     def test_result_type(self, model, inputs, output):
         result = gradient_saliency(model, **inputs, output=output)
         assert isinstance(result, SurfaceAttributionResult)
         assert result.method == "gradient"
+
+    def test_regime_outputs_are_gone(self, model, inputs):
+        # the regime is an input from V6: there is nothing to attribute
+        with pytest.raises(ValueError, match="regime is an input"):
+            gradient_saliency(model, **inputs, output="regime_3")
 
     def test_heatmap_shape(self, model, inputs):
         assert gradient_saliency(model, **inputs).heatmap.shape == (GRID_H, GRID_W)
@@ -197,3 +215,81 @@ class TestAttentionRollout:
         after = sum(len(l.self_attn._forward_hooks)
                     for l in model.surface_encoder.transformer.layers)
         assert after == before
+
+
+class TestV6Inputs:
+    """The regime routes the experts and an ensemble is explained as one model."""
+
+    def _second_model(self):
+        torch.manual_seed(5)
+        return SurfaceAlphaModel(TINY_CFG).eval()
+
+    def test_the_regime_changes_the_saliency(self, model, inputs):
+        quiet = gradient_saliency(model, **inputs, output="rv_residual", regime=torch.tensor([0, 0]))
+        stressed = gradient_saliency(model, **inputs, output="rv_residual", regime=torch.tensor([3, 3]))
+        assert not np.allclose(quiet.channel_saliency, stressed.channel_saliency)
+
+    def test_no_regime_is_not_the_same_as_a_regime(self, model, inputs):
+        equal_weights = gradient_saliency(model, **inputs, output="rv_residual")
+        routed = gradient_saliency(model, **inputs, output="rv_residual", regime=torch.tensor([0, 0]))
+        assert not np.allclose(equal_weights.channel_saliency, routed.channel_saliency)
+
+    def test_the_anchor_does_not_depend_on_the_surface(self, model, inputs):
+        regime = torch.tensor([1, 4])
+        without = gradient_saliency(model, **inputs, output="rv_forecast", regime=regime)
+        with_anchor = gradient_saliency(model, **inputs, output="rv_forecast", regime=regime, anchors=torch.randn(B, 8))
+        assert np.allclose(without.channel_saliency, with_anchor.channel_saliency)
+
+    def test_saliency_of_an_ensemble_is_the_mean_of_the_members(self, model, inputs):
+        from volregime.training.ensemble import MeanEnsemble
+        other = self._second_model()
+        regime = torch.tensor([2, 5])
+        together = gradient_saliency(MeanEnsemble([model, other]), **inputs, output="rv_residual", regime=regime)
+        parts = [gradient_saliency(m, **inputs, output="rv_residual", regime=regime).channel_saliency
+                 for m in (model, other)]
+        assert np.allclose(together.channel_saliency, (parts[0] + parts[1]) / 2, atol=1e-6)
+
+    def test_rollout_of_an_ensemble_is_the_mean_of_the_members(self, model, inputs):
+        from volregime.training.ensemble import MeanEnsemble
+        from volregime.explain.vit_attribution import rollout_patch_scores
+        other = self._second_model()
+        together = rollout_patch_scores(MeanEnsemble([model, other]), inputs["surface"])
+        parts = [rollout_patch_scores(m, inputs["surface"]) for m in (model, other)]
+        assert together.shape == (B, N_PATCHES)
+        assert np.allclose(together, (parts[0] + parts[1]) / 2, atol=1e-6)
+
+    def test_rollout_accepts_an_ensemble(self, model, inputs):
+        from volregime.training.ensemble import MeanEnsemble
+        result = attention_rollout(MeanEnsemble([model, self._second_model()]), **inputs)
+        assert result.heatmap.shape == (GRID_H, GRID_W) and result.method == "attention_rollout"
+
+
+class TestRolloutSeesStandardisedSurfaces:
+    """The model standardises its inputs first, so the rollout has to do the same."""
+
+    def _fitted_model(self):
+        torch.manual_seed(7)
+        m = SurfaceAlphaModel(TINY_CFG).eval()
+        rng = np.random.default_rng(0)
+        surfaces = rng.normal(loc=5.0, scale=3.0, size=(50, 6, 12, 20)).astype(np.float32)
+        m.input_scaler.fit(surfaces, rng.normal(size=(50, 60, 8)).astype(np.float32),
+                           rng.normal(size=(50, 11)).astype(np.float32), rng.normal(size=(50, 3)).astype(np.float32))
+        return m
+
+    def test_scores_use_the_scaled_surface(self):
+        from volregime.explain.vit_attribution import rollout_patch_scores
+        m = self._fitted_model()
+        torch.manual_seed(8)
+        raw = torch.randn(B, 6, 12, 20) * 3.0 + 5.0
+        scaled = m.input_scaler(raw, torch.zeros(B, 60, 8), torch.zeros(B, 11), torch.zeros(B, 3))[0]
+        tokens = _embed_surface_tokens(m.surface_encoder, scaled)
+        expected = _compute_rollout(_forward_transformer_with_attn(m.surface_encoder.transformer, tokens), 0.1)[:, 0, 1:]
+        assert np.allclose(rollout_patch_scores(m, raw), expected.numpy(), atol=1e-6)
+
+    def test_scaling_matters_here(self):
+        """Guard for the test above: on this model the raw surface gives different scores."""
+        m = self._fitted_model()
+        torch.manual_seed(8)
+        raw = torch.randn(B, 6, 12, 20) * 3.0 + 5.0
+        scaled = m.input_scaler(raw, torch.zeros(B, 60, 8), torch.zeros(B, 11), torch.zeros(B, 3))[0]
+        assert not torch.allclose(raw, scaled)

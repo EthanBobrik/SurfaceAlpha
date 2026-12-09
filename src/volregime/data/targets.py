@@ -220,3 +220,18 @@ def wilder_smooth(values, period):
     result[:period - 1] = np.nan
 
     return result
+
+
+def forward_log_rv(log_returns: "pd.Series", horizon: int) -> "pd.Series":
+    """
+    The forecast target at any horizon: log realised vol over the next `horizon` days.
+
+    For day t this is log(sqrt(r[t+1]^2 + ... + r[t+h]^2)), in h-day units and floored
+    at log(1e-10), exactly as the sample builder stores it (data/samples.py). The last
+    `horizon` days have no target.
+    """
+    import pandas as pd
+
+    r = pd.Series(log_returns, dtype="float64")
+    rv = np.sqrt((r ** 2).rolling(horizon).sum().shift(-horizon))
+    return np.log(np.maximum(rv, 1e-10))

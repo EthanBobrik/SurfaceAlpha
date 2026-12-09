@@ -1,0 +1,23 @@
+{
+  "rows": 23623,
+  "tail_event_rate": 0.15294416458536172,
+  "rank_correlation_tail_prob_rv_pred": 0.2951621886005131,
+  "auc": {
+    "folds": 28,
+    "folds_scored": 26,
+    "tail_prob": {
+      "mean_per_fold": 0.6491845775149349,
+      "pooled": 0.7085748227463904
+    },
+    "rv_pred": {
+      "mean_per_fold": 0.719224340672686,
+      "pooled": 0.7334461886134155,
+      "folds_above_first": 15
+    },
+    "rv_anchor": {
+      "mean_per_fold": 0.7163590964879373,
+      "pooled": 0.7258339623434892,
+      "folds_above_first": 15
+    }
+  }
+}

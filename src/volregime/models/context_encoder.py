@@ -2,13 +2,16 @@
 Context encoder: vol-history + market state → z_ctx
 
 Dual-stream architecture: vol_history and market_state are processed by
-separate LayerNorm + MLP branches before being combined. This prevents
-the large-magnitude vol_history features (days_since_* up to 252) from
-dominating the shared LayerNorm and washing out the low-variance macro
-features (vix, spy_return, risk_free_rate).
+separate MLP branches before being combined.
+
+The inputs are expected to be standardised already (models/input_scaler.py does
+that with training-fold statistics). There is deliberately no LayerNorm on the
+inputs: normalising ACROSS the features of one sample throws away their levels.
+With VIX around 20 next to features below 2, VIX = 12 and VIX = 80 produced
+almost the same vector.
 
 Input:  vol_history  (batch, vol_history_dim ~11) — may contain NaN
-        market_state (batch, macro_dim ~3)
+        market_state (batch, macro_dim ~6)
 Output: (batch, output_dim=32)
 """
 
@@ -18,7 +21,6 @@ import torch.nn as nn
 
 def _build_mlp(in_dim: int, hidden_dim: int, out_dim: int, dropout: float) -> nn.Sequential:
     return nn.Sequential(
-        nn.LayerNorm(in_dim),
         nn.Linear(in_dim, hidden_dim),
         nn.GELU(),
         nn.Dropout(dropout),

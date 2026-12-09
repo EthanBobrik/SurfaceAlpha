@@ -6,7 +6,7 @@
 
 # ── Date range ──
 date_range:
-  start: "2015-01-02"
+  start: "2008-01-02"             # first date in the options source (was 2015-01-02 up to V5)
   end: "2026-03-20"
 
 # ── DoltHub source ──
@@ -23,10 +23,14 @@ dolthub:
 filters:
   min_bid: 0.05                   # drop options with bid below this (stale/worthless)
   max_spread_pct: 0.50            # drop if (ask-bid)/midpoint > 50%
-  min_iv: 0.01                    # drop if vol (IV) < 1% (likely data error)
+  min_iv: 0.02                    # drop if vol (IV) < 2%: the source reports ~1.5% when its solver fails
   max_iv: 5.00                    # drop if vol > 500% (likely data error)
   min_delta_abs: 0.02             # drop deep OTM with near-zero delta
   max_delta_abs: 0.98             # drop deep ITM with near-one delta
+  # Whole (symbol, date)s are dropped when more than this share of their near-the-money
+  # quotes has an implied vol pinned at the source solver's floor. The source's vols are
+  # unusable for most symbols before mid-2010; healthy dates sit below 0.02, broken ones above 0.4.
+  max_pinned_iv_share: 0.10
 
 # ── Moneyness bounds ──
 moneyness:
@@ -50,6 +54,15 @@ surface:
   put_call_mode: otm_only
   # Interpolation for missing grid cells (within-date only, never cross-date)
   interpolation: linear           # "linear", "nearest", "none"
+  # Empty cells outside the hull of observed cells (linear interpolation cannot reach them):
+  # "nearest" = copy the closest observed cell, "zero" = leave 0 (the pre-V6 behaviour,
+  # which put IV = 0 in the wings)
+  extrapolation: nearest
+  # Dates with fewer observed cells than this are not turned into samples
+  min_observed_cells: 10
+  # Vega channel = vega / spot. Raw dollar vega grows with the share price (AMZN at $3,000 vs
+  # XOM at $60), so it differs across symbols and drifts upward over the years.
+  vega_per_spot: true
 
 # ── Surface channels ──
 channels:
@@ -94,7 +107,8 @@ vol_history:
 market_state:
   vix: true                       # ^VIX daily close
   spy_return: true                # SPY daily log return
-  risk_free_rate: true            # 3-month T-bill (^IRX)
+  risk_free_rate: false           # 3-month T-bill (^IRX). Off since V6: about 0 in every training year
+                                  # before 2022 and 5% in 2023, i.e. 14 standard deviations out of sample
   spy_pct_from_ma200: true        # (close - MA200) / MA200 — trend direction signal
   spy_adx14: true                 # ADX(14) — trend strength signal
   spy_atr_ratio: true             # ATR(10) / ATR(50) — volatility regime signal
@@ -128,8 +142,8 @@ obs_weighting:
   weekly: 0.5
 
 # ── Normalization ──
+# Inputs are stored raw and standardised inside the model (models/input_scaler.py):
+# per-feature z-scores, with implied vol and VIX taken in logs first. The statistics come
+# from the training fold of each walk-forward fold and are saved in the checkpoint.
 normalization:
-  # Z-score using only backward-looking (expanding window) statistics
-  method: expanding_zscore
-  # Minimum observations before normalization kicks in
-  min_obs: 30
+  method: train_fold_zscore

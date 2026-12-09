@@ -4,6 +4,20 @@ SurfaceAlpha is a research-grade quantitative finance project that models equity
 
 ---
 
+## Where the project stands
+
+The description above is the original design. Two audits later, the results are these (full reports in `reports/`):
+
+| Version | What it did | Result |
+|---|---|---|
+| V6 (`reports/V6_Research_Report.md`) | Rebuilt the data, made the forecast "linear anchor + network correction", added significance tests and a one-time holdout | The forecast beats HAR-RV in development (27 of 28 folds) and on the holdout. The credit belongs to the 30-day implied volatility; the network's correction is not distinguishable from zero. |
+| V7 (`reports/V7_Research_Report.md`) | Six hypotheses written down before they were run: a 5-day horizon, the surface's shape, a 7-day implied vol, option flow; then a second unseen window in 2026 | None of the six was kept. At 5 days a 7-day implied vol improves the forecast and already contains the earnings calendar. On 2026 data frozen in advance, the 30-day implied vol beats HAR again (CONFIRMED); the level constant is only CONSISTENT. |
+| V8 (moved to the `straddle-trading` repository) | OptionMetrics through WRDS, about 1,000 names, 1996-2025 | Implied vol beats HAR on blind 1996-2007 data (CONFIRMED, 38 of 38 folds). A LightGBM ranker picks better straddles (CONFIRMED twice) but no book clears trading costs. That work, its code, data rules and report now live in the sibling repository `straddle-trading`. |
+
+V7's rules are in `runs/v7/preregistration.json` and every variant tried is in `runs/v7/ledger.json`. Its steps are the `*-liquid-v7` targets of the Makefile (`make help`); `make check-report-liquid-v7` checks every number in the V7 report against those files.
+
+---
+
 ## Table of Contents
 
 - [Architecture](#architecture)
@@ -285,10 +299,14 @@ outputs/backtest/benchmark_summary.json
 
 | Module | Purpose |
 |---|---|
+| `anchor_explain.py` | The anchor forecast's coefficients and exact per-feature contributions; the regime → expert gate table |
+| `shap_tabular.py` | SHAP values of the network's correction for the context features and the known regime |
 | `vit_attribution.py` | Attention rollout and gradient-based attribution over IV surface patches |
-| `shap_tabular.py` | SHAP values for tabular features (vol-history, macro context) |
-| `gating_analysis.py` | MoE routing weight distributions by date and regime |
-| `regime_importance.py` | Feature importance stratified by predicted regime |
+| `pipeline.py` | Runs all of the above for one fold of a run (`scripts/explain.py`) |
+
+Since V6 the regime is an input of the model, so the explanations of a *predicted* regime
+(`regime_importance.py`, `gating_analysis.py`, the regime confusion matrix) were removed.
+`scripts/explain.py` refuses checkpoints trained before V6.
 
 ---
 
@@ -337,7 +355,7 @@ Nine `sa-*` commands are registered as console scripts (see `pyproject.toml`):
 | `sa-train` | `scripts/train.py` | Walk-forward training across all folds |
 | `sa-evaluate` | `scripts/evaluate.py` | Forecast metrics across folds vs baselines |
 | `sa-backtest` | `scripts/backtest.py` | Portfolio simulation and performance attribution |
-| `sa-explain` | `scripts/explain.py` | ViT attribution, SHAP, and routing analysis |
+| `sa-explain` | `scripts/explain.py` | Anchor coefficients, gate table, SHAP and ViT attribution |
 
 **Makefile shortcuts**:
 
@@ -527,10 +545,10 @@ SurfaceAlpha/
 │   │   └── stat_tests.py        # Diebold-Mariano, model confidence sets
 │   │
 │   ├── explain/
+│   │   ├── anchor_explain.py    # anchor coefficients + gate table
+│   │   ├── shap_tabular.py      # SHAP for context features and the regime
 │   │   ├── vit_attribution.py   # attention rollout + gradient attribution
-│   │   ├── shap_tabular.py      # SHAP for tabular features
-│   │   ├── gating_analysis.py   # MoE routing analysis
-│   │   └── regime_importance.py # per-regime feature importance
+│   │   └── pipeline.py          # explain one fold of a run
 │   │
 │   └── utils/
 │       ├── config.py

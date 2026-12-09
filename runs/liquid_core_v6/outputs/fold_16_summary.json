@@ -1,0 +1,40 @@
+{
+  "fold_idx": 16,
+  "train_start": "2008-01-02",
+  "train_end": "2021-11-12",
+  "val_start": "2021-12-15",
+  "val_end": "2022-03-16",
+  "test_start": "2022-04-18",
+  "test_end": "2022-07-18",
+  "n_train_samples": 37016,
+  "best_val_loss": 0.11772910719881625,
+  "members": [
+    {
+      "seed": 42,
+      "warm_started": true,
+      "best_val_vol_loss": 0.11743620588173202,
+      "best_epoch": -1,
+      "epochs_run": 3,
+      "anchor_level_shift": 0.1280420571565628
+    },
+    {
+      "seed": 123,
+      "warm_started": true,
+      "best_val_vol_loss": 0.11735481012858505,
+      "best_epoch": -1,
+      "epochs_run": 3,
+      "anchor_level_shift": 0.1280420571565628
+    },
+    {
+      "seed": 456,
+      "warm_started": true,
+      "best_val_vol_loss": 0.11839630558613169,
+      "best_epoch": 0,
+      "epochs_run": 4,
+      "anchor_level_shift": 0.1280420571565628
+    }
+  ],
+  "regime_is_input": true,
+  "n_test_samples": 844,
+  "predictions_path": "runs/liquid_core_v6/outputs/predictions/fold_16_test_preds.parquet"
+}

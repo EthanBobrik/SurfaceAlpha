@@ -6,7 +6,10 @@
 # ── Optimizer ──
 optimizer:
   name: adamw
-  learning_rate: 0.0003
+  # 0.0001 and the warm-start rate below were set on data dated before 2018-03 only (train to 2014,
+  # validate on 2015, check on 2016-02 .. 2018-03), so no test window was involved: at 0.0003 the
+  # network overfitted after about four epochs, at 0.0001 it stayed level with the anchor forecast.
+  learning_rate: 0.0001
   weight_decay: 0.03
   betas: [0.9, 0.999]
   eps: 0.00000001
@@ -15,35 +18,46 @@ optimizer:
 scheduler:
   name: cosine                    # "cosine" or "plateau"
   # Cosine annealing
-  cosine_t_max: 300                # ~realistic training window given early stopping
+  cosine_t_max: null               # null = the number of epochs after warmup
   cosine_eta_min: 0.000001
   # Reduce on plateau
   plateau_factor: 0.5
   plateau_patience: 5
   # Warmup (applied before main scheduler)
-  warmup_epochs: 3
+  warmup_epochs: 1
 
 # ── Training loop ──
-batch_size: 64
-num_epochs: 1000
+batch_size: 256
+num_epochs: 30                    # a model trained from scratch (the first fold)
 gradient_clip_norm: 1.0
+
+# ── Warm start ──
+# Each fold's model starts from the weights the same ensemble member ended the previous
+# fold with (which saw a subset of this fold's training data) and is fine-tuned briefly.
+# The incoming weights are kept if no fine-tuning epoch beats them on validation.
+warm_start:
+  enabled: true
+  num_epochs: 8
+  patience: 3
+  learning_rate: 0.00003
 
 # ── Early stopping ──
 early_stopping:
   enabled: true
-  patience: 50                   # epochs without val improvement
-  monitor: val_loss
+  patience: 5                    # epochs without val improvement
+  monitor: val_vol_loss          # the validation volatility loss alone (not the multi-task sum)
   min_delta: 0.0001               # minimum change to count as improvement
 
-# ── Loss weights ──
-# L = lv*L_vol + lt*L_tail + lr*L_reg + ls*L_smooth
+# ── Loss ──
+# L = lv*L_vol + lt*L_tail
+loss:
+  vol: qlike                      # "qlike" (the loss the forecasts are evaluated on) or "huber" on log RV
+  qlike_linear_above: 2.0         # log(RV / forecast) above which the loss grows linearly; null = exact QLIKE
 loss_weights:
-  lambda_vol: 1.0                 # Huber on log(RV) — primary objective
+  lambda_vol: 1.0                 # volatility forecast — primary objective
   lambda_tail: 0.1                # BCE for tail-risk
-  lambda_reg: 0.30                # CE for regime classification (doubled for V5 sideways accuracy)
-  lambda_smooth: 0.1              # MoE load-balance: entropy of mean routing (encourages all experts to be used)
 
-# ── Huber loss ──
+# ── Huber loss (vol loss "huber", and the deep_ts baselines) ──
 huber_delta: 0.5
 
 # ── Walk-forward cross-validation ──
@@ -53,30 +67,42 @@ walk_forward:
   val_window_days: 63               # ~3 months
   test_window_days: 63              # ~3 months
   mode: expanding                   # "rolling" or "expanding"
-  embargo_days: 5                   # gap between train end and val start
+  embargo_days: 21                  # gap between train end and val start = the forecast horizon
+  val_test_gap_days: 21             # gap between val end and test start, so no early-stopping label
+                                    # reaches into the test window
   step_days: 63                     # advance between fold starts (~quarterly)
+  first_test_date: "2018-04-12"     # first test day (the V5 test start). Older history lengthens training only;
+                                    # remove to count the test windows from the first date in the data
 
 # ── Deep ensemble ──
+# One model per seed in every fold; the saved forecast is their average.
 ensemble:
-  enabled: false                  # enable in Phase 7
-  num_members: 5
+  enabled: true
+  num_members: 3
   seeds: [42, 123, 456, 789, 1024]
 
 # ── Baselines (trained on same folds for fair comparison) ──
 baselines:
   persistence: true
   garch: true
-  har_rv: true
+  har_rv: true                    # HAR on each symbol's trailing RV (+ the pooled V5 version)
+  har_iv: true                    # HAR + 21-day implied vol: the model's anchor forecast
   boosting: true
   deep_ts: true
   deep_ts_models:
     lstm: true
     gru: false    # redundant with LSTM; skip to save ~12h per run
     tcn: false    # redundant with LSTM; skip to save ~12h per run
-  # Residual learning: train deep model on y_res = y - y_base
-  residual_learning:
-    enabled: true
-    base_model: har_rv
+  # The deep_ts baselines train on their own budget. They used to read the model's settings
+  # above, which are sized for a network that starts at the anchor forecast.
+  deep_ts_training:
+    learning_rate: 0.0003         # as up to V5
+    weight_decay: 0.01
+    batch_size: 256
+    num_epochs: 100
+    patience: 10
+    min_delta: 0.0001
+  # (the model itself is trained on the residual to HAR + implied vol: see model.yaml `anchor`)
 
 # ── Data loading ──
 dataloader:

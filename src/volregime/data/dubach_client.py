@@ -30,10 +30,27 @@ from typing import Optional
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 import requests
 import yfinance as yf
 
 logger = logging.getLogger(__name__)
+
+# Schema of the raw option chain every client hands to the rest of the pipeline.
+OPTION_CHAIN_SCHEMA = pa.schema([
+    ("date", pa.date32()), ("act_symbol", pa.string()), ("expiration", pa.date32()),
+    ("strike", pa.float64()), ("call_put", pa.string()),
+    ("bid", pa.float64()), ("ask", pa.float64()), ("vol", pa.float64()),
+    ("delta", pa.float64()), ("gamma", pa.float64()), ("theta", pa.float64()),
+    ("vega", pa.float64()), ("rho", pa.float64()),
+])
+_SOURCE_COLUMNS = {   # source column -> standard column
+    "date": "date", "expiration": "expiration", "strike": "strike", "type": "call_put",
+    "bid": "bid", "ask": "ask", "implied_volatility": "vol",
+    "delta": "delta", "gamma": "gamma", "theta": "theta", "vega": "vega", "rho": "rho",
+}
 
 _BASE_URL = "https://static.philippdubach.com/data/options"
 
@@ -88,6 +105,35 @@ class DubachClient:
             len(out), out["act_symbol"].nunique(), out["date"].min(), out["date"].max(),
         )
         return out
+
+    def iter_option_chain(self, symbol: str, start: str, end: str):
+        """
+        Yield one symbol's option chain as Arrow tables in OPTION_CHAIN_SCHEMA.
+
+        The source file is read one row group at a time, so memory stays bounded
+        however long the history is (SPY alone is ~25M rows from 2008).
+        """
+        ticker = symbol.lower()
+        if ticker not in _AVAILABLE:
+            logger.warning("'%s' not available in philippdubach/options-data — skipping.", symbol)
+            return
+        local = self._download("options", ticker)
+        if local is None:
+            return
+
+        source = pq.ParquetFile(local)
+        date_type = source.schema_arrow.field("date").type
+        lo = pa.scalar(pd.Timestamp(start).to_pydatetime(), type=date_type)
+        hi = pa.scalar(pd.Timestamp(end).to_pydatetime(), type=date_type)
+        for i in range(source.num_row_groups):
+            batch = source.read_row_group(i, columns=list(_SOURCE_COLUMNS))
+            batch = batch.filter(pc.and_(pc.greater_equal(batch["date"], lo), pc.less_equal(batch["date"], hi)))
+            if batch.num_rows == 0:
+                continue
+            columns = {std: batch[src] for src, std in _SOURCE_COLUMNS.items()}
+            columns["act_symbol"] = pa.array([symbol.upper()] * batch.num_rows, type=pa.string())
+            columns["call_put"] = pc.cast(columns["call_put"], pa.string())
+            yield pa.table({f.name: pc.cast(columns[f.name], f.type) for f in OPTION_CHAIN_SCHEMA})
 
     def query_vol_history(self, symbols: list[str], start: str, end: str) -> pd.DataFrame:
         """
@@ -255,15 +301,22 @@ class DubachClient:
         chain_df["expiration"] = pd.to_datetime(chain_df["expiration"]).dt.date
 
         underlying_df = underlying_df.sort_values("date")
+        # adjusted close: right for returns / historical vol
         prices = pd.Series(
             underlying_df["adjusted_close"].values,
             index=underlying_df["date"].values,
             name=symbol,
         )
+        # unadjusted close: the price the strikes were quoted against that day.
+        # Picking the ATM strike with an adjusted price selects an option that is
+        # far out of the money for older dates (dividends) or absurd (splits).
+        strike_ref = pd.Series(
+            underlying_df["close"].values, index=underlying_df["date"].values, name=symbol,
+        ) if "close" in underlying_df.columns else prices
 
         iv_by_date: dict[date, float] = {}
         for trade_date, group in chain_df.groupby("date"):
-            S = prices.get(trade_date)
+            S = strike_ref.get(trade_date)
             if S is None or pd.isna(S):
                 continue
             group = group.copy()

@@ -10,80 +10,72 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+def build_returns_features(underlying_df, returns_config):
+    """
+    Per-day returns features for a whole price history (one symbol).
+
+    Args:
+        underlying_df: underlying rows sorted ascending by date, with 'log_return'
+            (and 'spy_return' if rolling beta is enabled)
+        returns_config: the data.yaml returns section
+
+    Returns:
+        numpy array of shape (T, F_ret), one row per input row. Rolling features use
+        only that row and earlier ones; where the rolling window is not full yet the
+        value is 0 (realised vol, beta) or "no jump".
+    """
+    features_config = returns_config['features']
+    log_return = underlying_df['log_return'].reset_index(drop=True).astype('float64')
+
+    columns = []
+
+    # log returns
+    if features_config.get("log_returns", True):
+        columns.append(log_return.to_numpy())
+
+    # realized volatility: sqrt of the sum of squared returns over the window
+    for rv_w in features_config.get('realized_vol_windows', [5, 10, 21]):
+        rv = np.sqrt((log_return ** 2).rolling(rv_w).sum())
+        columns.append(rv.fillna(0.0).to_numpy())
+
+    # jump indicator
+    if features_config.get('jump_indicator', True):
+        threshold_sigma = features_config.get('jump_threshold_sigma', 2.5)
+        rolling_std = log_return.rolling(21).std().fillna(999.0)   # no jumps if insufficient data
+        columns.append((log_return.abs() > threshold_sigma * rolling_std).to_numpy(dtype=np.float32))
+
+    # rolling beta to SPY: cov(asset, spy) / var(spy) over the trailing window
+    if features_config.get('rolling_beta', False):
+        beta_window = features_config.get('rolling_beta_window', 60)
+        if 'spy_return' in underlying_df.columns:
+            spy = underlying_df['spy_return'].reset_index(drop=True).astype('float64')
+            variance = spy.rolling(beta_window).var(ddof=0)
+            beta = log_return.rolling(beta_window).cov(spy) / variance.where(variance > 0)
+            columns.append(beta.fillna(0.0).to_numpy())
+        else:
+            # no SPY data available, fill with zeros
+            columns.append(np.zeros(len(log_return)))
+
+    return np.stack(columns, axis=1).astype(np.float32)   # (T, F_ret)
+
+
 def build_returns_tensor(underlying_df, returns_config):
     """
     Build the returns feature tensor for one (date, symbol)
-    
+
     underlying_df: DataFrame of underlying OHLCV for the TRAILING L days,
-            sorted ascending by date. Must have columns:
-            [date, adj_close, log_return, ...]
-            Must already have log_return computed.
+            sorted ascending by date, with log_return already computed.
+            Rolling features are computed inside the rows passed in, so pass more
+            than L rows of history to get full rolling windows for the early rows.
     returns_config: the data.yaml returns section
 
     Returns:
         numpy array of shape (L, F_ret) where F_ret = number of enabled features
     """
     L = returns_config['lookback_window'] # 60
-    features_config = returns_config['features']
-
     if len(underlying_df) < L:
         raise ValueError(f"underlying_df must have at least {L} rows")
-    
-    # take last L rows
-    window = underlying_df.tail(L).copy().reset_index(drop=True)
-    
-    columns = []
-
-    # log returns
-    if features_config.get("log_returns", True):
-        columns.append(window['log_return'].values)
-
-    # realized volatility
-    rv_windows = features_config.get('realized_vol_windows', [5,10,21])
-    for rv_w in rv_windows:
-        rv = window['log_return'].rolling(rv_w).apply(
-            lambda x: np.sqrt((x**2).sum()), raw=True
-        ).values
-        # fill leading NaNs with 0 (begining of window)
-        rv = np.nan_to_num(rv, nan=0.0)
-        columns.append(rv)
-
-    # jump indicator
-    if features_config.get('jump_indicator', True):
-        threshold_sigma = features_config.get('jump_threshold_sigma', 2.5)
-        rolling_std = window['log_return'].rolling(21).std().values
-        rolling_std = np.nan_to_num(rolling_std, nan=999.0) # no jumps if insufficient data
-        jump = (np.abs(window['log_return'].values) > threshold_sigma * rolling_std).astype(np.float32)
-        columns.append(jump)
-
-    # rolling beta to SPY
-    if features_config.get('rolling_beta', False):
-        # this requires SPY returns to be pre-joined to the underlying_df
-        # if 'spy_return' column exists, compute rolling OLS beta
-        beta_window = features_config.get('rolling_beta_window',60)
-        if 'spy_return' in window.columns:
-            betas = []
-            for i in range(len(window)):
-                if i < beta_window - 1: # for first 60 days put 0 as not enough data
-                    betas.append(0.0)
-                else:
-                    y = window['log_return'].iloc[i - beta_window + 1:i + 1].values
-                    x = window['spy_return'].iloc[i - beta_window + 1:i + 1].values
-                    # simple OLS: beta = cov(x,y) / var(x)
-                    if np.var(x) > 0:
-                        beta = np.cov(y,x)[0,1] / np.var(x)
-                    else:
-                        beta = 0.0
-                    betas.append(beta)
-            columns.append(np.array(betas, dtype=np.float32))
-        else:
-            # no SPY data available, fill with zeros
-            columns.append(np.zeros(L, dtype=np.float32))
-    
-    # stack into (L, F_ret)
-    tensor = np.stack(columns, axis=1).astype(np.float32)
-    
-    return tensor
+    return build_returns_features(underlying_df, returns_config)[-L:]
 
 def build_vol_history_vector(vol_history_row):
     """
@@ -115,6 +107,18 @@ def build_vol_history_vector(vol_history_row):
         values.append(float(val) if val is not None else np.nan)
 
     return np.array(values, dtype=np.float32) # shape: (11,)
+
+# market-state features in the order build_market_state_vector emits them: (name, on by default)
+MARKET_STATE_FEATURES = (
+    ("vix", True), ("spy_return", True), ("risk_free_rate", False),
+    ("spy_pct_from_ma200", False), ("spy_adx14", False), ("spy_atr_ratio", False),
+)
+
+
+def market_state_feature_names(config_market_state) -> list[str]:
+    """Names of the values build_market_state_vector returns for this config, in order."""
+    return [name for name, default in MARKET_STATE_FEATURES if config_market_state.get(name, default)]
+
 
 def build_market_state_vector(market_state_row, config_market_state):
     """

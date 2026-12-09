@@ -53,7 +53,7 @@ dependencies = [
     "plotly>=5.15",
 
     # ── Utilities ──
-    "pyarrow>=14.0",              # Parquet I/O
+    "pyarrow>=14.0,<20",          # Parquet I/O (20+ needs NumPy 2, which is excluded above)
     "tqdm>=4.65",
     "python-dotenv>=1.0",
 ]

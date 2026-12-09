@@ -1,125 +1,123 @@
 """
-Fetch options chain + volatility history data.
+Fetch the raw option chain.
 
 Routing:
   - 2008-01-02 → 2025-12-16:  philippdubach/options-data (no API key, pre-computed Greeks)
   - 2025-12-17 → present:     DoltHub (live/recent data)
 
+Output:
+  raw/option_chain.parquet/<SYMBOL>.parquet   one file per symbol, sorted by date.
+  The folder reads as a single table with pandas.read_parquet or pyarrow.dataset,
+  and each symbol is written in a stream, so memory stays bounded.
+
 Caching:
-  - DubachClient caches raw per-symbol parquets + computed vol_history in dubach_cache/
-  - DoltHub query results are cached in dolt_cache/ to avoid re-querying on every run
-  - Final option_chain.parquet and volatility_history.parquet are checked independently
-    so a missing vol_history doesn't force a full option chain re-fetch
+  Downloaded source files live in paths.source_cache_dir (dubach_cache/, dolt_cache/).
+  Point SOURCE_CACHE_DIR at an existing copy to build a new data directory without
+  downloading anything again.
+
+The volatility-history table is no longer fetched: build_canonical.py derives it
+from the chain itself (see volregime.data.surface_factors).
 
 Usage:
     python scripts/fetch_options.py
 """
-import json
 import sys
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from volregime.data.dolt_client import DoltClient
-from volregime.data.dubach_client import DubachClient
+from volregime.data.dubach_client import DubachClient, OPTION_CHAIN_SCHEMA
 from volregime.utils.config import load_config
-
-load_dotenv()
 
 # philippdubach/options-data covers up to this date (inclusive)
 DUBACH_END = "2025-12-16"
 
-cfg = load_config()
-active_symbols = cfg["active_symbols_list"]
-start = cfg["data"]["date_range"]["start"]
-end = cfg["data"]["date_range"]["end"]
-repo_link = cfg["data"]["dolthub"]["repo"]
 
-raw_dir = Path(cfg["paths"]["raw_dir"])
-raw_dir.mkdir(parents=True, exist_ok=True)
+def load_dolt_segment(cfg: dict, cache_dir: Path, start: str, end: str) -> pd.DataFrame:
+    """DoltHub rows for [start, end], from the local cache when present."""
+    cache_path = cache_dir / f"oc_{start}_{end}.parquet"
+    if cache_path.exists():
+        print(f"DoltHub cache hit: {start} → {end}")
+        return pd.read_parquet(cache_path)
 
-dolt_cache_dir = raw_dir / "dolt_cache"
-dolt_cache_dir.mkdir(exist_ok=True)
+    print(f"Fetching DoltHub options via API: {start} → {end}")
+    client = DoltClient(repo=cfg["data"]["dolthub"]["repo"], access_method="api")
+    rows = client.query_option_chain(cfg["active_symbols_list"], start=start, end=end)
+    if not rows.empty:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        rows.to_parquet(cache_path, index=False)
+    client.save_provenance(Path(cfg["paths"]["raw_dir"]) / "fetch_options_meta.json")
+    return rows
 
-oc_path = raw_dir / "option_chain.parquet"
-vh_path = raw_dir / "volatility_history.parquet"
 
-need_oc = not oc_path.exists()
-need_vh = not vh_path.exists()
+def to_chain_table(rows: pd.DataFrame) -> pa.Table:
+    """Convert a DataFrame in the standard column layout to OPTION_CHAIN_SCHEMA."""
+    rows = rows.copy()
+    for col in ("date", "expiration"):
+        rows[col] = pd.to_datetime(rows[col]).dt.date
+    return pa.Table.from_pandas(rows[OPTION_CHAIN_SCHEMA.names], schema=OPTION_CHAIN_SCHEMA, preserve_index=False)
 
-if not need_oc and not need_vh:
-    print("Both option_chain.parquet and volatility_history.parquet already exist — skipping fetch.")
-    print("Run 'make clean-data' to force a full re-fetch.")
-    sys.exit(0)
 
-oc_frames = []
-vh_frames = []
+def main():
+    load_dotenv()
+    cfg = load_config()
+    symbols = cfg["active_symbols_list"]
+    start, end = cfg["data"]["date_range"]["start"], cfg["data"]["date_range"]["end"]
 
-# philippdubach segment (2008-01-02 -> 2025-12-16)
-dubach_end = min(pd.Timestamp(DUBACH_END), pd.Timestamp(end)).strftime("%Y-%m-%d")
-if start <= dubach_end:
-    print(f"Fetching philippdubach options: {start} → {dubach_end}")
-    dubach = DubachClient(cache_dir=raw_dir / "dubach_cache")
+    raw_dir = Path(cfg["paths"]["raw_dir"])
+    cache_root = Path(cfg["paths"]["source_cache_dir"])
+    out_dir = raw_dir / "option_chain.parquet"
+    if out_dir.is_file():
+        print(f"{out_dir} is a single file from an older build — nothing to do. "
+              "Delete it (or use a new DATA_DIR) to rebuild per symbol.")
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    if need_oc:
-        oc_dubach = dubach.query_option_chain(active_symbols, start, dubach_end)
-        if not oc_dubach.empty:
-            oc_frames.append(oc_dubach)
+    dubach_end = min(pd.Timestamp(DUBACH_END), pd.Timestamp(end)).strftime("%Y-%m-%d")
+    dubach = DubachClient(cache_dir=cache_root / "dubach_cache") if start <= dubach_end else None
 
-    if need_vh:
-        vh_dubach = dubach.query_vol_history(active_symbols, start, dubach_end)
-        if not vh_dubach.empty:
-            vh_frames.append(vh_dubach)
+    dolt_start = (pd.Timestamp(DUBACH_END) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    dolt_rows = load_dolt_segment(cfg, cache_root / "dolt_cache", dolt_start, end) if end >= dolt_start else pd.DataFrame()
 
-    dubach.save_provenance(raw_dir / "fetch_dubach_meta.json")
+    total = 0
+    for symbol in symbols:
+        out_path = out_dir / f"{symbol}.parquet"
+        if out_path.exists():
+            print(f"   {symbol}: already present, skipped")
+            continue
 
-# DoltHub segment (2025-12-17 -> present)
-dolt_start = (pd.Timestamp(DUBACH_END) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-if end >= dolt_start:
-    dolt_oc_cache = dolt_cache_dir / f"oc_{dolt_start}_{end}.parquet"
-    dolt_vh_cache = dolt_cache_dir / f"vh_{dolt_start}_{end}.parquet"
+        tmp_path = out_dir / f"{symbol}.parquet.tmp"
+        n_rows = 0
+        with pq.ParquetWriter(tmp_path, OPTION_CHAIN_SCHEMA) as writer:
+            if dubach is not None:
+                for table in dubach.iter_option_chain(symbol, start, dubach_end):
+                    writer.write_table(table)
+                    n_rows += table.num_rows
+            recent = dolt_rows[dolt_rows["act_symbol"] == symbol] if len(dolt_rows) else dolt_rows
+            if len(recent):
+                recent = recent.sort_values(["date", "expiration", "strike", "call_put"])
+                writer.write_table(to_chain_table(recent))
+                n_rows += len(recent)
 
-    if need_oc and not dolt_oc_cache.exists() or need_vh and not dolt_vh_cache.exists():
-        print(f"Fetching DoltHub options via API: {dolt_start} → {end}")
-        client = DoltClient(repo=repo_link, access_method="api")
+        if n_rows == 0:
+            tmp_path.unlink()
+            print(f"   {symbol}: no rows")
+            continue
+        tmp_path.rename(out_path)   # only a complete file gets the final name
+        total += n_rows
+        print(f"   {symbol}: {n_rows:>11,} rows")
 
-        if need_oc and not dolt_oc_cache.exists():
-            oc_dolt = client.query_option_chain(active_symbols, start=dolt_start, end=end)
-            if not oc_dolt.empty:
-                oc_dolt.to_parquet(dolt_oc_cache, index=False)
-        if need_vh and not dolt_vh_cache.exists():
-            vh_dolt = client.query_vol_history(active_symbols, start=dolt_start, end=end)
-            if not vh_dolt.empty:
-                vh_dolt.to_parquet(dolt_vh_cache, index=False)
+    if dubach is not None:
+        dubach.save_provenance(raw_dir / "fetch_dubach_meta.json")
+    print(f"Option chain ready: {total:,} new rows -> {out_dir}")
 
-        client.save_provenance(raw_dir / "fetch_options_meta.json")
-    else:
-        print(f"DoltHub cache hit: {dolt_start} → {end}")
 
-    if need_oc and dolt_oc_cache.exists():
-        oc_frames.append(pd.read_parquet(dolt_oc_cache))
-    if need_vh and dolt_vh_cache.exists():
-        vh_frames.append(pd.read_parquet(dolt_vh_cache))
-
-# Save outputs
-if need_oc:
-    if not oc_frames:
-        print("ERROR: No option chain data fetched.")
-        sys.exit(1)
-    options_chain_df = pd.concat(oc_frames, ignore_index=True).sort_values(
-        ["date", "act_symbol", "expiration", "strike", "call_put"]
-    ).reset_index(drop=True)
-    options_chain_df.to_parquet(oc_path)
-    print(f"Saved {len(options_chain_df)} option chain rows -> {oc_path}")
-    print(options_chain_df.head())
-
-if need_vh and vh_frames:
-    vol_history_df = pd.concat(vh_frames, ignore_index=True).sort_values(
-        ["date", "act_symbol"]
-    ).reset_index(drop=True)
-    vol_history_df.to_parquet(vh_path)
-    print(f"Saved {len(vol_history_df)} vol history rows -> {vh_path}")
+if __name__ == "__main__":
+    main()

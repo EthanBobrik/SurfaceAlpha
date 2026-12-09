@@ -21,6 +21,9 @@ device: auto          # "auto" → CUDA if available, else CPU
 paths:
   data_dir: ${oc.env:DATA_DIR,./data}
   raw_dir: ${paths.data_dir}/raw
+  # Downloaded source files (dubach_cache/, dolt_cache/). Large and never modified, so a new
+  # data directory can point here at an existing copy instead of downloading again.
+  source_cache_dir: ${oc.env:SOURCE_CACHE_DIR,${paths.raw_dir}}
   canonical_dir: ${paths.data_dir}/canonical
   processed_dir: ${paths.data_dir}/processed
   output_dir: ./outputs

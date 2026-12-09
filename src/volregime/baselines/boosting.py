@@ -100,10 +100,12 @@ class BoostingBaseline:
         X = np.nan_to_num(features_df.values.astype(np.float32), nan=0.0)
         y = targets.astype(np.float32)
 
+        # n_jobs=1: this runs in the same process as torch, and two multi-threaded OpenMP
+        # runtimes (torch's and LightGBM's / XGBoost's) crash the interpreter on macOS.
         if self.model_type == 'lightgbm':
-            self.model = lgb.LGBMRegressor(n_estimators=self.n_estimators, max_depth=self.max_depth, learning_rate=self.lr, n_jobs=-1, verbose=-1)
+            self.model = lgb.LGBMRegressor(n_estimators=self.n_estimators, max_depth=self.max_depth, learning_rate=self.lr, n_jobs=1, verbose=-1)
         elif self.model_type == 'xgboost':
-            self.model = xgb.XGBRegressor(n_estimators=self.n_estimators, max_depth=self.max_depth, learning_rate=self.lr, n_jobs=-1, verbose=0)
+            self.model = xgb.XGBRegressor(n_estimators=self.n_estimators, max_depth=self.max_depth, learning_rate=self.lr, n_jobs=1, verbose=0)
         else:
             raise ValueError(f"Unknown model_type: {self.model_type}")
 

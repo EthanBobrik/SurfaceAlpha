@@ -1,78 +1,87 @@
 """
-Multi-task combined loss for SurfaceAlphaModel.
+Loss for SurfaceAlphaModel.
 
-L = lambda_vol*L_vol + lambda_tail*L_tail + lambda_reg*L_reg + lambda_smooth*L_smooth
+    L = lambda_vol * L_vol + lambda_tail * L_tail
 
-    L_vol:    Huber(rv_forecast, target_rv)               — primary regression
-    L_tail:   BCE(tail_prob, target_tail)                 — tail-risk binary clf
-    L_reg:    CrossEntropy(regime_logits, target_regime)  — regime clf
-    L_smooth: Var(expert_preds, dim=experts).mean()       — MoE agreement regularizer
-              Penalises expert disagreement → stabilises MoE training.
+    L_vol:  QLIKE of the log-RV forecast (default), or Huber on log RV ("huber")
+    L_tail: BCE(tail_prob, target_tail), positives up-weighted
+
+QLIKE is the loss the forecasts are evaluated on. Up to V5 the model was trained on
+Huber in logs, which under-predicts spikes exactly where QLIKE punishes most. The
+regime cross-entropy and the routing-entropy terms are gone with the regime head:
+the regime is an input now.
 
 Config keys (cfg["training"]):
-    loss_weights.lambda_vol / lambda_tail / lambda_reg / lambda_smooth
-    huber_delta
+    loss.vol ("qlike" | "huber"), loss.qlike_linear_above, huber_delta,
+    loss_weights.lambda_vol / lambda_tail, tail_pos_weight
 """
 
-from torch import tensor
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+
+def qlike_loss(pred_log_rv: torch.Tensor, target_log_rv: torch.Tensor,
+               linear_above: float | None = 2.0) -> torch.Tensor:
+    """
+    Per-sample QLIKE of a log-vol forecast, shifted so that a perfect forecast scores 0:
+
+        RV^2 / s^2 - log(RV^2 / s^2) - 1  =  exp(2d) - 2d - 1,    d = log RV - log s
+
+    It is the same loss as evaluation.forecast_metrics.qlike up to a term that does not
+    depend on the forecast. Above d = linear_above (realised vol e^linear_above times the
+    forecast) the exponential is continued by its tangent, so a handful of crash days
+    cannot blow the gradient up; None keeps the exact loss.
+    """
+    d = target_log_rv - pred_log_rv
+    if linear_above is None:
+        return torch.exp(2.0 * d) - 2.0 * d - 1.0
+    capped = d.clamp(max=linear_above)
+    growth = torch.exp(2.0 * capped) * (1.0 + 2.0 * (d - capped))    # tangent continuation above the cap
+    return growth - 2.0 * d - 1.0
+
+
 class SurfaceAlphaLoss(nn.Module):
-    def __init__(self, cfg: dict, regime_class_weights: "torch.Tensor | None" = None):
+    def __init__(self, cfg: dict):
         """Args:
             cfg: cfg["training"] (the training sub-config).
-            regime_class_weights: optional float32 tensor of shape (n_classes,) passed to
-                CrossEntropyLoss to correct for class imbalance in the regime head.
         """
         super().__init__()
-        w = cfg.get('loss_weights',{})
+        w = cfg.get('loss_weights', {})
         self.lambda_vol = float(w.get('lambda_vol', 1.0))
-        self.lambda_tail = float(w.get('lambda_tail', 0.3))
-        self.lambda_reg = float(w.get('lambda_reg', 0.5))
-        self.lambda_smooth = float(w.get('lambda_smooth', 0.05))
+        self.lambda_tail = float(w.get('lambda_tail', 0.1))
 
+        loss_cfg = cfg.get('loss', {})
+        self.vol_loss = str(loss_cfg.get('vol', 'qlike'))
+        if self.vol_loss not in ('qlike', 'huber'):
+            raise ValueError(f"training.loss.vol must be 'qlike' or 'huber', got {self.vol_loss!r}")
+        linear_above = loss_cfg.get('qlike_linear_above', 2.0)
+        self.qlike_linear_above = None if linear_above is None else float(linear_above)
         self.huber = nn.HuberLoss(delta=float(cfg.get('huber_delta', 1.0)), reduction='mean')
         # pos_weight for tail BCE: upweights positives (~22% base rate → weight ≈ 2.0)
         self.tail_pos_weight = float(cfg.get('tail_pos_weight', 2.0))
-        self.ce = nn.CrossEntropyLoss(weight=regime_class_weights, reduction='mean')
-    
-    def forward(self,outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float]]:
+
+    def forward(self, outputs: dict[str, torch.Tensor], batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, dict[str, float]]:
         """
         Args:
-            outputs: SurfaceAlphaModel.forward() dict
-                     rv_forecast (B,), tail_prob (B,),
-                     regime_logits (B,6), expert_preds (B,6)
-            batch:   DataLoader batch
-                     target_rv (B,), target_tail (B,), target_regime (B,)
+            outputs: SurfaceAlphaModel.forward() dict (uses rv_forecast, tail_prob)
+            batch:   target_rv (B,), target_tail (B,)
         Returns:
-            total_loss, {component: float}
+            total_loss, {"vol", "tail", "total"} as floats
         """
-        l_vol = self.huber(outputs['rv_forecast'], batch['target_rv'])
+        if self.vol_loss == 'qlike':
+            l_vol = qlike_loss(outputs['rv_forecast'], batch['target_rv'], self.qlike_linear_above).mean()
+        else:
+            l_vol = self.huber(outputs['rv_forecast'], batch['target_rv'])
+
         t = batch['target_tail'].float()
-        w = torch.where(t > 0.5,
-                        torch.full_like(t, self.tail_pos_weight),
-                        torch.ones_like(t))
+        w = torch.where(t > 0.5, torch.full_like(t, self.tail_pos_weight), torch.ones_like(t))
         l_tail = F.binary_cross_entropy(outputs['tail_prob'], t, weight=w)
-        l_reg = self.ce(outputs['regime_logits'], batch['target_regime'].long())
 
-        # Load-balance loss: maximize entropy of mean routing probs so all experts are used.
-        # Replaces the old var(expert_preds) which minimized expert disagreement (caused collapse).
-        regime_probs = F.softmax(outputs['regime_logits'], dim=-1)  # (B, K)
-        mean_route = regime_probs.mean(dim=0)                        # (K,) mean prob per expert
-        l_smooth = (mean_route * torch.log(mean_route + 1e-8)).sum() # negative entropy; minimize -> uniform
+        total = self.lambda_vol * l_vol + self.lambda_tail * l_tail
+        return total, {"vol": l_vol.item(), "tail": l_tail.item(), "total": total.item()}
 
-        total = (
-            self.lambda_vol * l_vol + self.lambda_tail * l_tail + self.lambda_reg * l_reg + self.lambda_smooth * l_smooth
-        )
-        return total, {
-            "vol": l_vol.item(),
-            "tail": l_tail.item(),
-            "regime": l_reg.item(),
-            "smooth": l_smooth.item(),
-            "total": total.item(),
-        }
 
 class SingleTaskLoss(nn.Module):
     """Huber loss for deep_ts baselines (single scalar output, no aux heads)"""

@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from volregime.utils.config import get_project_root, load_config
 from volregime.portfolio.backtest_engine import BacktestEngine
+from volregime.portfolio.backtest_io import load_predictions, load_ohlcv, load_vix
 
 
 def main():
@@ -29,6 +30,8 @@ def main():
     parser.add_argument("--predictions-dir", default=None)
     parser.add_argument("--vix",    default=None,
                         help="Path to VIX parquet (e.g. data/raw/underlying/^VIX.parquet)")
+    parser.add_argument("--no-vix", action="store_true",
+                        help="Ignore VIX entirely (reproduces runs made before VIX was wired in)")
     parser.add_argument("--output", default=None)
     parser.add_argument("--log-level", default="INFO",
                         choices=["DEBUG", "INFO", "WARNING", "ERROR"])
@@ -46,61 +49,26 @@ def main():
 
     # load predictions
     pred_dir = Path(args.predictions_dir) if args.predictions_dir else project_root / 'outputs' / 'predictions'
-    pred_files = sorted(pred_dir.glob('fold_*_test_preds.parquet'))
-    if not pred_files:
-        logger.error('No prediction files found in %s', pred_dir)
+    try:
+        preds_df = load_predictions(pred_dir)
+    except FileNotFoundError as exc:
+        logger.error(str(exc))
         sys.exit(1)
+    logger.info('Loaded %d prediction rows for %d folds', len(preds_df), preds_df['fold'].nunique())
 
-    preds_df = pd.concat([pd.read_parquet(f) for f in pred_files], ignore_index=True)
-    logger.info('Loaded %d prediction rows for %d folds', len(preds_df), len(pred_files))
-
-    # load OHLCV for all active symbols
+    # load OHLCV for all active symbols (SPY is always added for macro regime signals)
     raw_dir = Path(cfg['paths']['raw_dir'])
-    active_symbols = cfg.get('active_symbols_list', ['SPY'])
-
-    def _load_ohlcv(path: Path) -> pd.DataFrame:
-        df = pd.read_parquet(path)
-        if 'date' in df.columns:
-            df = df.set_index('date')
-        if not isinstance(df.index, pd.DatetimeIndex):
-            df.index = pd.to_datetime(df.index)
-        return df.sort_index()
-
-    ohlcv_dict: dict[str, pd.DataFrame] = {}
-    for sym in active_symbols:
-        sym_path = raw_dir / 'underlying' / f'{sym}.parquet'
-        if sym_path.exists():
-            ohlcv_dict[sym] = _load_ohlcv(sym_path)
-            logger.info("OHLCV loaded: %-6s  %d rows, %s -> %s",
-                        sym, len(ohlcv_dict[sym]),
-                        ohlcv_dict[sym].index[0].date(), ohlcv_dict[sym].index[-1].date())
-        else:
-            logger.warning("OHLCV not found for %s at %s — skipping", sym, sym_path)
-
-    # ensure SPY is present for macro regime signals
-    if 'SPY' not in ohlcv_dict:
-        spy_path = raw_dir / 'underlying' / 'SPY.parquet'
-        if spy_path.exists():
-            ohlcv_dict['SPY'] = _load_ohlcv(spy_path)
-            logger.info("SPY loaded separately for macro regime signals")
-        else:
-            logger.warning("SPY OHLCV not found; macro regime signals will be unavailable")
-
+    ohlcv_dict = load_ohlcv(raw_dir, cfg.get('active_symbols_list', ['SPY']))
     if not ohlcv_dict:
         logger.error("No OHLCV files loaded — check raw_dir: %s", raw_dir)
         sys.exit(1)
-
     logger.info("Loaded OHLCV for %d symbols: %s", len(ohlcv_dict), sorted(ohlcv_dict))
 
-    # load vix (optional)
-    vix_series = None
-    vix_path = args.vix or raw_dir / 'underlying' / '^VIX.parquet'
-    if Path(vix_path).exists():
-        vix_df = pd.read_parquet(vix_path)
-        if 'date' in vix_df.columns:
-            vix_df = vix_df.set_index('date')
-        vix_df.index = pd.to_datetime(vix_df.index)
-        vix_series = vix_df['close'].sort_index()
+    # VIX: explicit file, raw/underlying/^VIX.parquet, else the vix column of market_state.parquet
+    vix_series = None if args.no_vix else load_vix(raw_dir, args.vix)
+    if vix_series is None:
+        logger.warning("Running WITHOUT VIX: no VIX regime override and the circuit breaker cannot fire")
+    else:
         logger.info("VIX loaded: %d rows", len(vix_series))
 
     # run backtest

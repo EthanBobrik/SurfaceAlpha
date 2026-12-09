@@ -1,19 +1,24 @@
+import logging
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
 import torch
 from torch.utils.data import Dataset
-import pandas as pd
-import numpy as np
-from pathlib import Path
-import logging
 
 logger = logging.getLogger(__name__)
 
+
 class SurfaceAlphaDataset(Dataset):
     """
-    PyTorch Dataset that loads pre-built tensors from data/processed/.
+    PyTorch Dataset over the samples built by scripts/build_surface.py.
 
-    Reads from the master sample_index.parquet to find paths.
-    All tensors are loaded into memory on first access via get_subset(),
-    so DataLoader workers see no file I/O in the hot path.
+    processed_dir holds one stacked file per symbol (arrays/<SYMBOL>.npz) and
+    sample_index.parquet, which gives every sample's date, symbol and row inside
+    its symbol's arrays. Everything is loaded into memory once, on first use, and
+    shared by every subset, so there is no file I/O in the training loop.
+
+    Values are returned raw (no normalisation); the model standardises its own inputs.
     """
 
     def __init__(self, sample_index_path, processed_dir):
@@ -23,59 +28,88 @@ class SurfaceAlphaDataset(Dataset):
             processed_dir: root of data/processed/
         """
         self.processed_dir = Path(processed_dir)
-        self.index = pd.read_parquet(sample_index_path)
-        self._cache = None  # populated lazily by _load_cache()
+        self.index = pd.read_parquet(sample_index_path).reset_index(drop=True)
+        if "row" not in self.index.columns:
+            raise ValueError(
+                f"{sample_index_path} is in the per-sample .pt layout used up to V5. "
+                "Rebuild it with scripts/build_surface.py."
+            )
+        self._store = {}                              # name -> array aligned with the full index; shared by subsets
+        self._positions = np.arange(len(self.index))  # rows of the store this (sub)set covers
+        self._set_meta()
         logger.info("Dataset loaded: %d samples", len(self.index))
 
-    def _load_cache(self):
-        """Load all tensors into memory. Called once per subset."""
-        if self._cache is not None:
+    def _set_meta(self):
+        self._dates = self.index["date"].astype(str).tolist()
+        self._symbols = self.index["symbol"].astype(str).tolist()
+        n = len(self.index)
+        self._obs_frequency = (self.index["obs_frequency"].astype(str).tolist()
+                               if "obs_frequency" in self.index.columns else ["daily"] * n)
+        self._is_gap_filled = (self.index["is_gap_filled"].astype(bool).tolist()
+                               if "is_gap_filled" in self.index.columns else [False] * n)
+
+    def _load_store(self):
+        """Read every symbol's arrays once and line them up with the index."""
+        if self._store:
             return
-        logger.info("Caching %d samples into memory...", len(self.index))
-        cache = []
-        for _, row in self.index.iterrows():
-            cache.append({
-                "surface": torch.load(self.processed_dir / row['surface_path'], weights_only=True),
-                "returns": torch.load(self.processed_dir / row['returns_path'], weights_only=True),
-                "vol_history": torch.load(self.processed_dir / row['vh_path'], weights_only=True),
-                "market_state": torch.load(self.processed_dir / row['mkt_path'], weights_only=True),
-                "targets": torch.load(self.processed_dir / row['target_path'], weights_only=True),
-            })
-        self._cache = cache
-        logger.info("Cache ready.")
+        logger.info("Loading %d samples into memory...", len(self.index))
+        rows = self.index["row"].to_numpy()
+        for symbol, positions in self.index.groupby("symbol", sort=False).indices.items():
+            with np.load(self.processed_dir / "arrays" / f"{symbol}.npz") as arrays:
+                for name in arrays.files:
+                    values = arrays[name][rows[positions]]
+                    if name not in self._store:
+                        self._store[name] = np.empty((len(self.index),) + values.shape[1:], dtype=values.dtype)
+                    self._store[name][positions] = values
+        logger.info("Data ready.")
+
+    def arrays(self, name: str) -> np.ndarray:
+        """Stacked array of one input for this (sub)set, in index order.
+
+        Names: surface, returns, vol_history, market_state, anchors, targets.
+        """
+        self._load_store()
+        return self._store[name][self._positions]
+
+    @property
+    def positions(self) -> np.ndarray:
+        """Rows of the full dataset that this (sub)set covers, in index order."""
+        return self._positions
 
     def __len__(self):
         return len(self.index)
 
     def __getitem__(self, idx):
-        if self._cache is None:
-            self._load_cache()
-        row = self.index.iloc[idx]
-        c = self._cache[idx]
-        targets = c["targets"]
+        self._load_store()
+        p = self._positions[idx]
+        targets = self._store["targets"][p]
         return {
-            "surface": c["surface"],
-            "returns": c["returns"],
-            "vol_history": c["vol_history"],
-            "market_state": c["market_state"],
-            "target_rv": targets[0],
-            "target_tail": targets[1],
-            "target_regime": targets[2],
+            "surface": torch.from_numpy(self._store["surface"][p]),
+            "returns": torch.from_numpy(self._store["returns"][p]),
+            "vol_history": torch.from_numpy(self._store["vol_history"][p]),
+            "market_state": torch.from_numpy(self._store["market_state"][p]),
+            "anchors": torch.from_numpy(self._store["anchors"][p]),
+            "target_rv": torch.tensor(targets[0]),
+            "target_tail": torch.tensor(targets[1]),
+            "target_regime": torch.tensor(targets[2]),   # rule-based regime ON the sample date (known, an input)
             "meta": {
-                "date": row["date"],
-                "symbol": row["symbol"],
-                "obs_frequency": row.get("obs_frequency", "daily"),
-                "is_gap_filled": row.get("is_gap_filled", False),
+                "date": self._dates[idx],
+                "symbol": self._symbols[idx],
+                "obs_frequency": self._obs_frequency[idx],
+                "is_gap_filled": self._is_gap_filled[idx],
             }
         }
 
     def get_subset(self, start_date, end_date):
         """Return a new dataset filtered to a date range (for walk-forward splits)."""
-        mask = (self.index['date'] >= str(start_date)) & (self.index['date'] <= str(end_date))
+        self._load_store()
+        mask = ((self.index['date'] >= str(start_date)) & (self.index['date'] <= str(end_date))).to_numpy()
         subset = SurfaceAlphaDataset.__new__(SurfaceAlphaDataset)
         subset.processed_dir = self.processed_dir
         subset.index = self.index[mask].reset_index(drop=True)
-        subset._cache = None  # will be populated on first __getitem__
+        subset._store = self._store                  # shared, not copied
+        subset._positions = self._positions[mask]
+        subset._set_meta()
         return subset
 
     def get_dates(self):
@@ -89,23 +123,11 @@ class SurfaceAlphaDataset(Dataset):
     def get_regime_weights(self, n_classes: int = 6) -> "torch.Tensor":
         """Compute inverse-frequency class weights for CrossEntropyLoss.
 
-        Loads regime labels from target tensor files (index[2] of each target tensor).
         Returns a float32 tensor of shape (n_classes,) where weight[c] = N / (n_classes * count[c]).
-        Classes absent from the training split get weight 0.0.
+        Classes absent from this split get weight 0.0.
         """
-        if self._cache is not None:
-            counts = np.zeros(n_classes, dtype=np.float32)
-            for c in self._cache:
-                cls = int(c["targets"][2].item())
-                if 0 <= cls < n_classes:
-                    counts[cls] += 1
-        else:
-            counts = np.zeros(n_classes, dtype=np.float32)
-            for _, row in self.index.iterrows():
-                targets = torch.load(self.processed_dir / row['target_path'], weights_only=True)
-                cls = int(targets[2].item())
-                if 0 <= cls < n_classes:
-                    counts[cls] += 1
-        total = counts.sum()
-        weights = np.where(counts > 0, total / (n_classes * counts), 0.0)
+        labels = self.arrays("targets")[:, 2].astype(int)
+        labels = labels[(labels >= 0) & (labels < n_classes)]
+        counts = np.bincount(labels, minlength=n_classes).astype(np.float32)
+        weights = np.where(counts > 0, counts.sum() / (n_classes * np.maximum(counts, 1.0)), 0.0)
         return torch.tensor(weights, dtype=torch.float32)

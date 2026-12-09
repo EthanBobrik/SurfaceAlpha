@@ -26,7 +26,9 @@ sys.path.insert(0, str(ROOT / 'src'))
 from volregime.evaluation.forecast_metrics import (
     compute_vol_metrics, compute_classification_metrics, compute_per_regime_vol_metrics
 )
-from volregime.evaluation.stat_tests import mincer_zarnowitz
+from volregime.evaluation.stat_tests import (
+    mincer_zarnowitz, diebold_mariano_panel, per_sample_qlike, per_sample_log_mse,
+)
 
 def main():
     parser = argparse.ArgumentParser(description="SurfaceAlpha evaluation")
@@ -74,8 +76,11 @@ def main():
     all_preds = pd.concat(dfs, ignore_index=True)
     logger.info('Total predictions: %d rows across %d folds', len(all_preds), len(dfs))
 
-    p_cols = [c for c in all_preds.columns if c.startswith('p_regime_')]
-    regime_probs = all_preds[p_cols].values if p_cols else None
+    # From V6 the regime is an input of the model (prediction files then carry gate_* columns),
+    # so there is no regime prediction to score.
+    regime_is_input = any(c.startswith('gate_') for c in all_preds.columns)
+    if regime_is_input:
+        logger.info('The regime is a model input in these predictions: regime accuracy is not reported.')
 
     # per fold metrics
     fold_rows = []
@@ -89,6 +94,8 @@ def main():
             fold_df[[c for c in fold_df.columns if c.startswith('p_regime_')]].values,
             fold_df['target_regime'].values,
         ) if 'tail_prob' in fold_df.columns else {}
+        if regime_is_input:
+            clf_m = {name: v for name, v in clf_m.items() if 'regime' not in name}
 
         row = {"fold": fold_idx, **{f"vol_{k}": v for k, v in vol_m.items()}, **{f"clf_{k}": v for k,v in clf_m.items()}}
         fold_rows.append(row)
@@ -119,9 +126,15 @@ def main():
         np.exp(all_preds['rv_pred'].values),
         np.exp(all_preds['target_rv'].values)
     )
-    logger.info("\n-- Mincer-Zarnowitz -------------------------------")
-    logger.info("  intercept=%.4f  slope=%.4f  R2=%.4f  F-pval=%.4f",
-                mz["intercept"], mz["slope"], mz["r2"], mz["f_pvalue"])
+    # same regression in log-RV space (the space the model is trained in)
+    mz_log = mincer_zarnowitz(all_preds['rv_pred'].values, all_preds['target_rv'].values)
+    # The F-test null is "intercept=0 and slope=1". A small p-value REJECTS calibration.
+    mz['calibrated'] = bool(mz['f_pvalue'] > 0.05)
+    mz_log['calibrated'] = bool(mz_log['f_pvalue'] > 0.05)
+    logger.info("\n-- Mincer-Zarnowitz (small F p-value = NOT calibrated) --")
+    for label, m in (("raw RV", mz), ("log RV", mz_log)):
+        logger.info("  %-7s intercept=%.4f  slope=%.4f  R2=%.4f  F-pval=%.4f  calibrated=%s",
+                    label, m["intercept"], m["slope"], m["r2"], m["f_pvalue"], m["calibrated"])
     
     # per regime breakdown
     if 'target_regime' in all_preds.columns:
@@ -178,13 +191,42 @@ def main():
                         m.get('mape', {}).get('mean', float('nan')),
                         m.get('r2', {}).get('mean', float('nan')))
 
+    # Significance: panel Diebold-Mariano (loss differential averaged per date, HAC with
+    # h-1 lags for the overlapping 21-day targets). Negative stat = model has the lower loss.
+    dm_tests: dict = {}
+    if bl_files:
+        merged = all_preds.merge(
+            all_bl.drop(columns=['target_rv'], errors='ignore'), on=['date', 'symbol', 'fold'], how='inner'
+        )
+        logger.info("\n-- Diebold-Mariano: model vs baseline -------------")
+        for bl_name in bl_cols:
+            ok = merged[bl_name].notna()
+            t = merged.loc[ok, 'target_rv'].values
+            dm_tests[bl_name] = {}
+            for loss_name, fn in (('qlike', per_sample_qlike), ('log_mse', per_sample_log_mse)):
+                stat, pval = diebold_mariano_panel(
+                    fn(merged.loc[ok, 'rv_pred'].values, t), fn(merged.loc[ok, bl_name].values, t),
+                    merged.loc[ok, 'date'].values,
+                )
+                dm_tests[bl_name][loss_name] = {
+                    'dm_stat': round(stat, 4), 'p_value': round(pval, 6),
+                    'model_better': bool(stat < 0 and pval < 0.05),
+                    'baseline_better': bool(stat > 0 and pval < 0.05),
+                }
+            logger.info("  %-22s  qlike DM=%+.2f (p=%.3f)   log-MSE DM=%+.2f (p=%.3f)", bl_name,
+                        dm_tests[bl_name]['qlike']['dm_stat'], dm_tests[bl_name]['qlike']['p_value'],
+                        dm_tests[bl_name]['log_mse']['dm_stat'], dm_tests[bl_name]['log_mse']['p_value'])
+
     # save full report
     report = {
         'n_folds': len(dfs),
         'n_samples': len(all_preds),
+        'regime_is_input': bool(regime_is_input),
         'aggregate': {k: {'mean': v['mean'], 'std': v['std']} for k, v in agg.items()},
         'mincer_zarnowitz': mz,
+        'mincer_zarnowitz_log': mz_log,
         'baseline_metrics': baseline_metrics,
+        'dm_tests_model_vs_baseline': dm_tests,
     }
     with open(out_dir / 'evaluation_report.json', 'w') as f:
         json.dump(report, f, indent=2, default=str)

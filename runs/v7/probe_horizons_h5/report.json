@@ -1,0 +1,195 @@
+{
+  "horizon": 5,
+  "stored_horizon": 21,
+  "target_check_max_abs_diff": 2.377166516964735e-07,
+  "family_size": 6,
+  "note": "gain = reference QLIKE minus candidate QLIKE, averaged per day; positive = candidate better. verdict uses p times the family size (Bonferroni); the final Holm value can only be smaller.",
+  "hypotheses": {
+    "H1": {
+      "question": "Do earnings flags improve the forecast?",
+      "horizon": 5,
+      "rows": 23622,
+      "folds": 28,
+      "rows_earlier": 23736,
+      "implied_vol_gain_over_har": 0.16309420134975522,
+      "floor": 0.008154710067487761,
+      "candidate": "har_iv_earn+group_static",
+      "reference": "har_iv+static",
+      "primary": {
+        "qlike_candidate": -5.415633802445525,
+        "qlike_reference": -5.403074086375423,
+        "gain": 0.012458928145138189,
+        "se": 0.004956303724704493,
+        "p": 0.01194537360436637,
+        "p_bonferroni": 0.07167224162619822,
+        "upper_bound": 0.022173283445558994,
+        "floor": 0.008154710067487761,
+        "ex_covid": 0.01563845207107816,
+        "first_half": 0.005092072795010941,
+        "second_half": 0.020027359345193268,
+        "folds_better": "22/28",
+        "verdict": "INCONCLUSIVE"
+      },
+      "descriptive": {
+        "har_earn+static vs har+static": {
+          "qlike_candidate": -5.3485881387099665,
+          "qlike_reference": -5.3005481716204175,
+          "gain": 0.047911877365880595,
+          "se": 0.008785755646617582,
+          "p": 4.942721194063197e-08,
+          "p_bonferroni": 2.965632716437918e-07,
+          "upper_bound": 0.06513195843325105,
+          "floor": 0.008154710067487761,
+          "ex_covid": 0.04928431239847236,
+          "first_half": 0.031842896328317175,
+          "second_half": 0.0642370378507836,
+          "folds_better": "26/28"
+        }
+      },
+      "level_choice": {
+        "chosen_on_earlier_windows": "har_iv_earn+group_static",
+        "single_constant": {
+          "qlike_candidate": -5.415819310687625,
+          "qlike_reference": -5.403074086375423,
+          "gain": 0.012651596949605793,
+          "se": 0.004723026765119672,
+          "p": 0.007390740367964004,
+          "p_bonferroni": 0.044344442207784024,
+          "upper_bound": 0.021908729409240348,
+          "floor": 0.008154710067487761,
+          "ex_covid": 0.015708476038292955,
+          "first_half": 0.0058010005701441625,
+          "second_half": 0.01968944805426049,
+          "folds_better": "23/28"
+        }
+      },
+      "table": {
+        "har+static": {
+          "qlike": -5.3005481716,
+          "qlike_ex_covid": -5.3854027319,
+          "log_mse": 0.2743245047,
+          "mean_log_err": 0.2153967913,
+          "folds_better": "0/28",
+          "dm_stat": 6.6718798418,
+          "dm_p": 0.0
+        },
+        "har_earn+static": {
+          "qlike": -5.3485881387,
+          "qlike_ex_covid": -5.4346870443,
+          "log_mse": 0.247687505,
+          "mean_log_err": 0.1885799944,
+          "folds_better": "4/28",
+          "dm_stat": 3.3887762414,
+          "dm_p": 0.0007020527
+        },
+        "har_iv+static": {
+          "qlike": -5.4030740864,
+          "qlike_ex_covid": -5.4732755406,
+          "log_mse": 0.2109994937,
+          "mean_log_err": 0.1607283347,
+          "folds_better": null,
+          "dm_stat": null,
+          "dm_p": null
+        },
+        "har_iv_earn+group_static": {
+          "qlike": -5.4156338024,
+          "qlike_ex_covid": -5.4889139927,
+          "log_mse": 0.2028605682,
+          "mean_log_err": 0.1499930107,
+          "folds_better": "22/28",
+          "dm_stat": -2.5137539661,
+          "dm_p": 0.0119453736
+        },
+        "har_iv_earn+static": {
+          "qlike": -5.4158193107,
+          "qlike_ex_covid": -5.4889840167,
+          "log_mse": 0.2027163103,
+          "mean_log_err": 0.1500292245,
+          "folds_better": "23/28",
+          "dm_stat": -2.6787053258,
+          "dm_p": 0.0073907404
+        }
+      }
+    },
+    "H2": {
+      "question": "Does the shape of the surface improve the forecast?",
+      "horizon": 5,
+      "rows": 23601,
+      "folds": 28,
+      "rows_earlier": 22648,
+      "implied_vol_gain_over_har": 0.16425375728885105,
+      "floor": 0.008212687864442554,
+      "candidate": "har_iv_shape+static",
+      "reference": "har_iv+static",
+      "primary": {
+        "qlike_candidate": -5.403727687538016,
+        "qlike_reference": -5.403505590977906,
+        "gain": 0.00020536514972401744,
+        "se": 0.0019209315165681074,
+        "p": 0.9148610565924014,
+        "p_bonferroni": 1.0,
+        "upper_bound": 0.003970390922197508,
+        "floor": 0.008212687864442554,
+        "ex_covid": -0.0016164976430757723,
+        "first_half": 0.0027243530380028436,
+        "second_half": -0.002280159917781775,
+        "folds_better": "13/28",
+        "verdict": "NO GAIN"
+      },
+      "descriptive": {
+        "har_iv_skewfly+static vs har_iv+static": {
+          "qlike_candidate": -5.403735818067854,
+          "qlike_reference": -5.403505590977906,
+          "gain": 0.0002109464972836667,
+          "se": 0.00191474164680699,
+          "p": 0.9122747982944838,
+          "p_bonferroni": 1.0,
+          "upper_bound": 0.003963840125025367,
+          "floor": 0.008212687864442554,
+          "ex_covid": -0.0016098565529848493,
+          "first_half": 0.002632165852317086,
+          "second_half": -0.002171711672421076,
+          "folds_better": "12/28"
+        }
+      },
+      "table": {
+        "har+static": {
+          "qlike": -5.300520289,
+          "qlike_ex_covid": -5.3851722244,
+          "log_mse": 0.2751586315,
+          "mean_log_err": 0.2166324531,
+          "folds_better": "0/28",
+          "dm_stat": 6.6980354291,
+          "dm_p": 0.0
+        },
+        "har_iv+static": {
+          "qlike": -5.403505591,
+          "qlike_ex_covid": -5.4733688039,
+          "log_mse": 0.2114002065,
+          "mean_log_err": 0.1614924041,
+          "folds_better": null,
+          "dm_stat": null,
+          "dm_p": null
+        },
+        "har_iv_shape+static": {
+          "qlike": -5.4037276875,
+          "qlike_ex_covid": -5.4717523063,
+          "log_mse": 0.2103524798,
+          "mean_log_err": 0.1582189286,
+          "folds_better": "13/28",
+          "dm_stat": -0.1069091469,
+          "dm_p": 0.9148610566
+        },
+        "har_iv_skewfly+static": {
+          "qlike": -5.4037358181,
+          "qlike_ex_covid": -5.4717589474,
+          "log_mse": 0.2102889912,
+          "mean_log_err": 0.158249066,
+          "folds_better": "12/28",
+          "dm_stat": -0.1101696919,
+          "dm_p": 0.9122747983
+        }
+      }
+    }
+  }
+}

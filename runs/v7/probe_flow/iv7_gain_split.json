@@ -1,0 +1,22 @@
+{
+  "earnings in the next 5 days": {
+    "rows": 1467,
+    "share_of_rows": 0.062158383119359346,
+    "mean_gain_iv7_per_row": 0.2593586866337152,
+    "share_of_iv7_gain": 0.4470761053033355,
+    "mean_gain_flags_per_row": 0.24053786748852424,
+    "share_of_flags_gain": 1.2066745866081368
+  },
+  "no earnings in the next 5 days": {
+    "rows": 22134,
+    "share_of_rows": 0.9378416168806406,
+    "mean_gain_iv7_per_row": 0.02125959104393979,
+    "share_of_iv7_gain": 0.5529238946966644,
+    "mean_gain_flags_per_row": -0.002730552782033253,
+    "share_of_flags_gain": -0.2066745866081365
+  },
+  "mean_log_iv7_minus_log_iv21": {
+    "earnings in the next 5 days": -0.3986857115833466,
+    "no earnings in the next 5 days": -0.7346175039918228
+  }
+}

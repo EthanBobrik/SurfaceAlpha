@@ -1,6 +1,14 @@
 # SurfaceAlpha V5 — Research Report
 **liquid_core Universe | Walk-Forward OOS Evaluation | April 2025**
 
+> **Correction notice (December 2026).** This report is kept as it was written. An audit for V6 found that
+> several of its statements do not match the saved outputs, and that the data and the backtest behind it
+> had errors: option moneyness was computed from a split- and dividend-adjusted price, half of the universe
+> has no samples in the first two years of the test window, and the backtest compounded log returns as
+> simple returns. With these corrected, V5 does not beat HAR-RV on forecast accuracy and its forecast does
+> not improve the overlay. The statements affected and the corrected figures are listed in
+> [Section 9 of the V6 report](V6_Research_Report.md#9-corrections-to-the-v5-report).
+
 ---
 
 ## Abstract

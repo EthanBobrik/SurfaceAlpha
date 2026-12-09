@@ -1,0 +1,127 @@
+{
+  "what": "SurfaceAlpha V7: hypotheses, tests and decision rules, written before any V7 experiment was run.",
+  "written_at": "2026-12-06",
+  "status_when_written": "No 5-day target, option-flow feature or 7-day implied vol has been computed or scored. The only V7 code that exists is the date guard, the verdict rules (src/volregime/evaluation/verdict.py) and the ledger.",
+  "data_layers": {
+    "earlier_windows": "Back-to-back 63-day windows before the first development fold (earlier_windows in scripts/probe_improvements.py, at least 504 training days). Every choice and refinement is made here.",
+    "development_folds": "The 28 V6 folds, test days 2018-04-12 to 2025-04-22. One test per hypothesis, with the specification fixed below.",
+    "first_holdout": "2025-04-23 to 2026-01-22. Spent by V6. Not scored, not used for any choice.",
+    "second_holdout": "Folds 31 to 33, about 2026-01-23 to 2026-10-22. Not downloaded until the candidates are frozen. Run once.",
+    "date_guard": "build_panel (scripts/probe_surface_factors.py) drops every sample after 2025-04-22 unless a later end is passed by name."
+  },
+  "common_to_every_development_test": {
+    "models": "Ordinary least squares, refit per fold on rows dated at most horizon+1 trading days before the test window, as in walk_forward (scripts/probe_improvements.py).",
+    "level": "Every model, candidate and reference alike, gets its own QLIKE level constant fitted on its training rows (qlike_level_shift).",
+    "rows": "Only rows where every input of every model in the comparison is present, so both sides are scored on the same rows.",
+    "har": ["log_rv5", "log_rv21", "log_rv63", "abs_r1"],
+    "reference": "har + log_iv21 + constant, refit at the hypothesis's horizon. log_iv21 is the 30-calendar-day at-the-money implied vol.",
+    "target": "log of realised vol over the next h trading days, sqrt of the sum of squared daily log returns, as in src/volregime/data/samples.py.",
+    "loss": "Per-sample QLIKE (per_sample_qlike). Log-MSE is reported and decides nothing: it is biased by a noisy 5-day target.",
+    "test": "Panel Diebold-Mariano: loss difference averaged per day, HAC with 20 lags at every horizon, two-sided (diebold_mariano_panel).",
+    "gain": "Mean over days of reference loss minus candidate loss (gain_and_error in src/volregime/evaluation/verdict.py)."
+  },
+  "family": {
+    "size": 6,
+    "correction": "Holm over the six, with a hypothesis that is not run counted as p = 1. Gates that must be decided before all six are in use the Bonferroni value (p times 6), which is never smaller.",
+    "H1": {
+      "horizon": 5,
+      "question": "Do earnings flags improve the 5-day forecast?",
+      "candidate": "reference inputs + earn_next, earn_past5, earn_past21 from earnings_flags(horizon=5), actual announcement dates from Yahoo Finance; zeros for the ETFs.",
+      "second_holdout_eligible": true,
+      "expected": "Likely to pass, and that alone is not evidence against the options market: a 30-day implied vol spreads an earnings day over a month and a 5-day target concentrates it. H3 is the benchmark for reading it.",
+      "refinement": "One, decided on the earlier windows: separate level constants for rows with and without earnings ahead, used for the candidate only if it lowers the candidate's QLIKE there."
+    },
+    "H2": {
+      "horizon": 5,
+      "question": "Does the shape of the surface improve the 5-day forecast?",
+      "candidate": "reference inputs + term_slope, skew, fly.",
+      "second_holdout_eligible": "skew and fly only (term_slope needs a 91-day expiry, which the 2026 source does not have); reported as a separate descriptive row.",
+      "refinement": "None."
+    },
+    "H3": {
+      "horizon": 5,
+      "question": "Do the earnings flags still help once an implied vol of the matching maturity is in the model?",
+      "rows": "Rows where the 7-day implied vol exists.",
+      "reference": "har + log_iv21 + log_iv7 + constant.",
+      "candidate": "that + the three earnings flags.",
+      "log_iv7": "log of the at-the-money implied vol (|delta| 0.40 to 0.60) at a constant 7 calendar days, _constant_maturity applied to expiries 1 to 60 days out from the raw cache, after the canonical quote filters (bid >= 0.05, ask >= bid, 0.02 <= iv <= 5, spread <= 50% of mid).",
+      "second_holdout_eligible": false,
+      "also_reported": "reference vs har + log_iv21 + constant on the same rows: what the 7-day implied vol adds by itself.",
+      "refinement": "None."
+    },
+    "H4": {
+      "horizon": "5 or 21, whichever shows the larger QLIKE gain for the candidate on the earlier windows.",
+      "question": "Does a block of four option-flow features improve the forecast?",
+      "candidate": "reference inputs + net_gamma, pc_volume, volume_surprise, volume_over_oi (all four together, one test).",
+      "features": {
+        "universe": "Contracts 1 to 60 calendar days from expiry in the raw cache. Open interest on a day already reflects trading up to the day before (checked: its change exceeds the previous day's volume in 0.4% of rows).",
+        "net_gamma": "(sum over calls of open_interest * gamma - sum over puts) / (sum over calls + sum over puts); between -1 and 1.",
+        "pc_volume": "log((put volume + 1) / (call volume + 1)), volumes summed over the last 5 trading days.",
+        "volume_surprise": "log(mean daily option volume over the last 5 trading days / mean over the last 63).",
+        "volume_over_oi": "log((mean daily volume over the last 5 trading days + 1) / (open interest + 1))."
+      },
+      "second_holdout_eligible": false,
+      "refinement": "None beyond the choice of horizon."
+    },
+    "H5": {
+      "horizon": 5,
+      "question": "Does the network beat its own anchor at 5 days?",
+      "runs": "Unless H2 is NO GAIN.",
+      "candidate": "rv_pred of the V6 architecture trained on the 5-day target (3 seeds, purge 21 days, the V6 folds).",
+      "reference": "the anchor inside that network: the best second-holdout-eligible linear model of H1 and H2, with its level constant.",
+      "second_holdout_eligible": "Reported, no claim: the network's 2026 surfaces are built from 4 expiries.",
+      "refinement": "At most one further retrain, for a fix written in the ledger before it runs."
+    },
+    "H6": {
+      "horizon": 21,
+      "question": "Does a model trained to rank names by realised over implied vol beat the anchor's ranking?",
+      "runs": "Only if H4 is KEPT with the Bonferroni-corrected p-value.",
+      "candidate": "OLS per fold on inputs and target demeaned within each day; target log(realised / implied); inputs har + log_iv21 + the flow block.",
+      "statistic": "Daily Spearman rank IC against realised log(realised / implied) (rank_ic in src/volregime/portfolio/variance_premium.py).",
+      "test": "Mean daily difference between its rank IC and that of the anchor's forecast-minus-implied gap, HAC with 20 lags, two-sided.",
+      "second_holdout_eligible": false,
+      "refinement": "None."
+    }
+  },
+  "verdicts": {
+    "floor": "5% of the gain of har + log_iv21 over har, both without a level constant, at the same horizon and on the same rows (gain_floor).",
+    "KEPT": "Holm-corrected p < 0.05 with the candidate better, gain >= floor, and gain > 0 without the COVID fold, in the first 14 folds and in the last 14 (split_gains on fold-mean QLIKE).",
+    "NO GAIN": "gain + 1.96 standard errors < floor.",
+    "INCONCLUSIVE": "Anything else.",
+    "not_deciding": "The number of folds won. In V6 the network's null result won 18 of 28 and the level constant, the largest gain, won 14.",
+    "function": "development_verdict in src/volregime/evaluation/verdict.py"
+  },
+  "trade": {
+    "primary_cost_level": "medium (half the quoted half-spread, 7 bps per hedge trade). The low level was added after the first straddle run and is reported for reference only.",
+    "break_even": "Rank IC at which the long/short straddle book covers costs, from blending the anchor's gap toward the perfect forecast's and from adding noise to the perfect forecast's."
+  },
+  "second_holdout": {
+    "claims": {
+      "G1": "At 21 days the anchor (har + log_iv21 + constant) has lower QLIKE than level-adjusted HAR-RV. A replication of the first holdout.",
+      "G2": "At 21 days har + log_iv21 with its level constant has lower QLIKE than without it. The first holdout showed the opposite after the fact; this is the first stated test.",
+      "G3": "H1, if KEPT: at 5 days the model with earnings flags has lower QLIKE than the reference."
+    },
+    "eligibility": "A claim is tested only on inputs built by the same function from data that exist in both periods. Its development evidence is recomputed on the 12 symbols the 2026 source carries, with the chain thinned to that source's expiries.",
+    "bridge": "On one development quarter fetched from the 2026 source, log_iv21 from both sources must agree within 0.03 on average. If not, implied vol is recomputed from straddle mid prices with the project's own solver for both periods.",
+    "outcomes": {
+      "CONFIRMED": "gain > 0 and |DM statistic| above the fixed-b critical value (fixed_b_critical_value; about 2.29 for 20 lags on 189 days).",
+      "CONSISTENT": "gain > 0 and better in at least 2 of the 3 folds.",
+      "NOT CONFIRMED": "Anything else."
+    },
+    "no_claim": ["the network (thinner surfaces in 2026)", "the straddle trade", "anything using volume, open interest or expiries under 14 days"],
+    "family_size": 3,
+    "runs": 1
+  },
+  "budget": {"hypotheses": 6, "network_retrains": 2, "second_holdout_runs": 1,
+             "after_the_freeze": "No new variants. New ideas go on a future-work list."},
+  "known_before_writing": [
+    "All V6 development results and the first holdout's results, including that the level constant hurt there.",
+    "At 21 days: range-based vol, the 5-day change in implied vol, an online level correction and earnings flags add nothing to har + log_iv21 + constant; earnings flags do improve har alone (21 of 28 folds, p = 0.026).",
+    "The straddle study: anchor long/short +1.3% of premium before costs, cheapest costs 1.8%, rank IC 0.05.",
+    "The main options source is offline since some time after 2026-04-01; the second source has 12 of the 14 symbols, about 4 expiries 14 to 53 days out, and no volume or open interest."
+  ],
+  "checked_before_writing": [
+    "scripts/probe_earnings.py and scripts/probe_improvements.py reproduce their saved results with the date guard on (the guard changes only the count of rows loaded).",
+    "Open-interest timing on the raw AAPL file, 2023-03 to 2023-06: |change in open interest| exceeds the previous day's volume in 0.4% of rows and the same day's volume in 27%."
+  ]
+}

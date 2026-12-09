@@ -4,8 +4,14 @@ Training entry point.
 Usage:
     python scripts/train.py                    # run all folds
     python scripts/train.py --fold 2           # run a single fold only
-    python scripts/train.py --start-fold 2     # resume from fold 2 to end
+    python scripts/train.py --start-fold 2     # resume from fold 2 to end (reads fold 1's checkpoints
+                                               # when training.warm_start is on)
     python scripts/train.py --output ./runs    # custom output directory
+
+The holdout continues the same walk-forward past the configured folds, into its own folder that
+holds a copy of the last development fold's checkpoints (the warm start), and runs once:
+    python scripts/train.py --start-fold 28 --num-folds 99 --no-overwrite --output runs/<run>_holdout
+(a test window that does not fit in the data is not a fold, so 99 means "every whole window left")
 """
 
 import argparse
@@ -19,6 +25,7 @@ sys.path.insert(0, str(ROOT/ 'src'))
 
 from volregime.utils.config import load_config, get_project_root
 from volregime.data.dataset import SurfaceAlphaDataset
+from volregime.models.full_model import sync_model_dims
 from volregime.training.walk_forward import WalkForwardOrchestrator
 
 def main():
@@ -27,6 +34,11 @@ def main():
                         help="Run a single fold index (default: all folds)")
     parser.add_argument("--start-fold", type=int, default=None,
                         help="Resume from this fold index, running through all remaining folds")
+    parser.add_argument("--num-folds", type=int, default=None,
+                        help="Count this many folds instead of training.walk_forward.num_folds. "
+                             "Earlier folds keep their dates; later ones follow on")
+    parser.add_argument("--no-overwrite", action="store_true",
+                        help="Refuse to run if predictions of any fold to be run are already in the output folder")
     parser.add_argument("--output", type=str, default=None,
                         help="Output root directory (default: project root)")
     parser.add_argument("--log-level", default="INFO",
@@ -42,6 +54,8 @@ def main():
     # load config
     project_root = get_project_root()
     cfg = load_config()
+    if args.num_folds is not None:
+        cfg['training']['walk_forward']['num_folds'] = args.num_folds
 
     # dataset
     sample_index = Path(cfg['paths']['processed_dir']) / 'sample_index.parquet'
@@ -51,43 +65,10 @@ def main():
     dataset = SurfaceAlphaDataset(sample_index, processed_dir)
     logger.info('Dataset: %d samples, %d symbols, dates %s -> %s', len(dataset), len(dataset.get_symbols()), dataset.get_dates()[0], dataset.get_dates()[-1])
 
-    # Sync model input dimensions to processed tensor shapes to avoid config drift.
+    # the model's input sizes come from the data, not from the config
     if len(dataset) > 0:
-        sample = dataset[0]
-        model_cfg = cfg.setdefault("model", {})
-        ret_cfg = model_cfg.setdefault("returns_encoder", {})
-        ctx_cfg = model_cfg.setdefault("context_encoder", {})
-        surf_cfg = model_cfg.setdefault("surface_encoder", {})
-
-        observed_ret_dim = int(sample["returns"].shape[-1])
-        configured_ret_dim = int(ret_cfg.get("input_dim", observed_ret_dim))
-        if configured_ret_dim != observed_ret_dim:
-            logger.warning(
-                "returns_encoder.input_dim mismatch (config=%d, data=%d). Using data shape.",
-                configured_ret_dim,
-                observed_ret_dim,
-            )
-        ret_cfg["input_dim"] = observed_ret_dim
-
-        observed_ctx_dim = int(sample["vol_history"].numel() + sample["market_state"].numel())
-        configured_ctx_dim = int(ctx_cfg.get("input_dim", observed_ctx_dim))
-        if configured_ctx_dim != observed_ctx_dim:
-            logger.warning(
-                "context_encoder.input_dim mismatch (config=%d, data=%d). Using data shape.",
-                configured_ctx_dim,
-                observed_ctx_dim,
-            )
-        ctx_cfg["input_dim"] = observed_ctx_dim
-
-        observed_surface_channels = int(sample["surface"].shape[0])
-        configured_surface_channels = int(surf_cfg.get("num_input_channels", observed_surface_channels))
-        if configured_surface_channels != observed_surface_channels:
-            logger.warning(
-                "surface_encoder.num_input_channels mismatch (config=%d, data=%d). Using data shape.",
-                configured_surface_channels,
-                observed_surface_channels,
-            )
-        surf_cfg["num_input_channels"] = observed_surface_channels
+        for name, (configured, observed) in sync_model_dims(cfg, dataset[0]).items():
+            logger.warning("%s mismatch (config=%d, data=%d). Using data shape.", name, configured, observed)
 
     # walk-forward
     output_dir = args.output or str(project_root)
@@ -96,6 +77,14 @@ def main():
     if args.fold is not None and args.start_fold is not None:
         logger.error("--fold and --start-fold are mutually exclusive")
         sys.exit(1)
+
+    if args.no_overwrite:
+        first = args.fold if args.fold is not None else (args.start_fold or 0)
+        saved = orchestrator.saved_predictions(first, args.fold + 1 if args.fold is not None else None)
+        if saved:
+            logger.error("--no-overwrite: these folds have been run already, nothing was changed: %s",
+                         ", ".join(p.name for p in saved))
+            sys.exit(1)
 
     if args.fold is not None:
         specs = orchestrator.compute_fold_specs()

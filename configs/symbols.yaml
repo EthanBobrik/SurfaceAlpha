@@ -47,6 +47,11 @@ symbol_overrides:
   "BF B":    "BF-B"
   "BF/B":    "BF-B"
 
+# ── Ticker validity ──
+# Option rows dated before this belong to a DIFFERENT security and are dropped.
+symbol_valid_from:
+  META: "2022-06-09"   # until then "META" was the Roundhill Metaverse ETF; Facebook traded as FB
+
 # ── Explicit exclusions ──
 # Symbols to skip even if they pass auto-select filters
 exclude: []

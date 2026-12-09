@@ -3,6 +3,12 @@
 # ║  All hyperparameters for the multimodal model               ║
 # ╚══════════════════════════════════════════════════════════════╝
 
+# ── Input standardisation (models/input_scaler.py) ──
+# Raw inputs are z-scored inside the model with statistics from the training fold
+# (implied vol and VIX in logs). Standardised values are clipped to +/- clip.
+input_scaler:
+  clip: 6.0                       # null = no clipping
+
 # ── Surface Encoder (Vision Transformer) ──
 # Input shape: (batch, C, H, W)
 #   C = num_input_channels (6)
@@ -12,10 +18,10 @@ surface_encoder:
   num_input_channels: 6           # iv, spread_norm, mask, staleness, delta, vega
   patch_size_h: 3                 # patch height (maturity dimension)
   patch_size_w: 4                 # patch width (moneyness dimension)
-  embed_dim: 128                  # transformer embedding dimension
+  embed_dim: 64                   # transformer embedding dimension (128 up to V5)
   num_heads: 4                    # multi-head self-attention heads
   num_layers: 2                   # number of transformer blocks
-  mlp_ratio: 4.0                  # FFN hidden dim = embed_dim x mlp_ratio
+  mlp_ratio: 2.0                  # FFN hidden dim = embed_dim x mlp_ratio (4.0 up to V5)
   dropout: 0.2
   attn_dropout: 0.2
   pos_embed_type: learnable       # "learnable" or "sinusoidal"
@@ -27,8 +33,8 @@ surface_encoder:
 returns_encoder:
   backbone: gru                   # "gru", "tcn", or "transformer"
   input_dim: 6                    # log_ret + rv_5 + rv_10 + rv_21 + jump + beta
-  hidden_dim: 64
-  num_layers: 2
+  hidden_dim: 32                  # 64 x 2 layers up to V5
+  num_layers: 1
   dropout: 0.2
   # TCN-specific settings
   tcn_kernel_size: 3
@@ -38,11 +44,11 @@ returns_encoder:
   transformer_ffn_dim: 128
 
 # ── Context Encoder (dual-stream vol-history + market state MLP) ──
-# vol_history and market_state each get their own LayerNorm + MLP branch
-# to prevent large vol_history features from drowning out macro signals.
+# vol_history and market_state each get their own MLP branch (inputs are already
+# standardised by input_scaler).
 context_encoder:
   vol_history_dim: 11             # number of vol-history features
-  macro_dim: 6                    # vix + spy_return + risk_free_rate + spy_pct_from_ma200 + spy_adx14 + spy_atr_ratio
+  macro_dim: 5                    # vix + spy_return + spy_pct_from_ma200 + spy_adx14 + spy_atr_ratio
   vol_hidden_dim: 64              # hidden size for vol-history branch
   macro_hidden_dim: 16            # hidden size for macro branch
   output_dim: 32                  # final z_ctx dimension (after projection)
@@ -52,30 +58,30 @@ context_encoder:
 # Combines [z_surf, z_ret, z_ctx] into a single representation z
 fusion:
   method: concat_mlp              # "concat_mlp" or "cross_attention"
-  hidden_dim: 128
+  hidden_dim: 64                  # 128 up to V5
   dropout: 0.25
+
+# ── Anchor forecast (models/anchor.py) ──
+# log RV forecast = anchor + the network's correction. The anchor is HAR + 21-day implied
+# vol, fitted by OLS on the training fold and then fixed.
+anchor:
+  n_features: 8                   # columns of the anchors array (data/surface_factors.py ANCHOR_COLUMNS)
+  qlike_level: true               # raise the intercept so the anchor's variance forecast is unbiased in training
 
 # ── Output Heads ──
 output_heads:
-  # Volatility regression head: z → scalar log(RV) forecast
-  vol_head:
-    hidden_dim: 64
-    num_layers: 2
-
   # Tail-risk head: z → P(tail event)
   tail_head:
     hidden_dim: 32
     num_layers: 2
 
-  # Regime classification head: z → softmax over K regimes
-  regime_head:
-    hidden_dim: 64
-    num_layers: 2
-    num_regimes: 6                # bull/bear/sideways x quiet/volatile
-
-# ── Regime-Conditional Mixture of Experts ──
-# Final prediction: y_hat = sum_k p_k * y_hat_k
+# ── Regime-routed Mixture of Experts ──
+# correction = sum_k w_k * correction_k. The weights w come from the regime of the sample
+# date, which is known (a rule on trailing prices and VIX), through a learned table.
 regime_moe:
+  num_regimes: 6                  # bull/bear/sideways x quiet/volatile
   num_experts: 6                  # one expert per regime
   expert_hidden_dim: 32
   expert_num_layers: 2
+  init_own_weight: 0.75           # starting weight of a regime's own expert
+  zero_init: true                 # experts start at 0, so an untrained model is exactly the anchor

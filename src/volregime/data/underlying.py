@@ -98,3 +98,60 @@ def compute_log_returns(df):
     df = df.copy()
     df['log_return'] = np.log(df['adj_close']/ df['adj_close'].shift(1))
     return df
+
+
+def build_spot_table(underlying: pd.DataFrame, source_underlying_dir=None) -> pd.DataFrame:
+    """
+    Price that option strikes were actually quoted against on each date.
+
+    Option strikes are NOT restated after a split or dividend, so moneyness must use
+    the price as it traded that day:
+      - yfinance 'adj_close' is adjusted for dividends AND splits (wrong: SPY 2015 is ~17% low)
+      - yfinance 'close' is still split-adjusted (wrong: AAPL before Aug-2020 is 4x low)
+    The options source ships an unadjusted 'close' per ticker; it is used where it
+    exists. For dates it does not cover, yfinance 'close' is un-split with the source's
+    split coefficients (and left as-is after the source ends, which is right unless a
+    later split occurred -- check_atm_moneyness will flag that).
+
+    Args:
+        underlying: [date, symbol, close, ...] from yfinance (auto_adjust=False)
+        source_underlying_dir: folder of <ticker>.parquet with [date, close, split_coefficient]
+
+    Returns:
+        DataFrame [date, symbol, spot] with python-date 'date'
+    """
+    from pathlib import Path
+
+    frames = []
+    for symbol, yf_df in underlying.groupby('symbol'):
+        yf_close = pd.Series(
+            pd.to_numeric(yf_df['close'], errors='coerce').to_numpy(dtype='float64'),
+            index=pd.to_datetime(yf_df['date']), name='yf',
+        ).sort_index()
+        yf_close = yf_close[~yf_close.index.duplicated()]
+        spot = yf_close.copy()
+
+        src_path = Path(source_underlying_dir) / f"{str(symbol).lower()}.parquet" if source_underlying_dir else None
+        if src_path is not None and src_path.exists():
+            src = pd.read_parquet(src_path)
+            src.columns = [c.lower() for c in src.columns]
+            src.index = pd.to_datetime(src['date'])
+            src = src[~src.index.duplicated()].sort_index()
+            if 'split_coefficient' in src.columns:
+                coef = pd.to_numeric(src['split_coefficient'], errors='coerce').astype('float64')
+                coef = coef.fillna(1.0).replace(0.0, 1.0)
+                # product of the split ratios that happen strictly AFTER each date
+                later_splits = (coef[::-1].cumprod()[::-1] / coef).reindex(spot.index).bfill().fillna(1.0)
+                spot = spot * later_splits
+            if 'close' in src.columns:
+                src_close = pd.to_numeric(src['close'], errors='coerce').astype('float64')
+                spot = src_close.reindex(spot.index).combine_first(spot)
+        else:
+            logger.warning("No source underlying file for %s: falling back to yfinance close "
+                           "(wrong before any split)", symbol)
+
+        frames.append(pd.DataFrame({
+            'date': spot.index.date, 'symbol': symbol, 'spot': spot.to_numpy(dtype='float64'),
+        }))
+
+    return pd.concat(frames, ignore_index=True).dropna(subset=['spot'])

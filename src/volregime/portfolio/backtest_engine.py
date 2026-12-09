@@ -8,9 +8,20 @@ Simulates the SurfaceAlpha strategy day-by-day using:
     - Equal-weight portfolio return across active symbols each day
     - Transaction costs per trade per symbol
 
+Conventions:
+    - All returns are SIMPLE returns (close-to-close price change), so the
+      weighted average across symbols is a true portfolio return and equity
+      compounds correctly.
+    - execution.lag_days = 1 (default): the weight computed from data at close t
+      is traded at close t+1 and first earns the t+1 -> t+2 return. End-of-day
+      option data is not available before the close it describes, so this is the
+      implementable convention. lag_days = 0 trades at close t (optimistic).
+
 Benchmarks:
-    buy_and_hold:   equal-weight 100% in all symbols, no rebalancing
-    inverse_vol:    per-symbol vol-targeting without model, equal-weight aggregate
+    buy_and_hold:     equal-weight basket of the symbols with predictions that day,
+                      rebalanced daily
+    inverse_vol:      trailing-vol targeting on that basket, no model, same costs
+    spy_buy_and_hold: SPY alone over the same dates
 
 Outputs:
     outputs/backtest/equity_curve.csv
@@ -46,11 +57,12 @@ class BacktestEngine:
         self.cfg = cfg
         self.overlay = PortfolioOverlay(cfg)
         self.out_root = Path(output_dir or '.') / 'outputs' / 'backtest'
-        self.out_root.mkdir(parents=True, exist_ok=True)
 
-        ev_cfg = cfg.get('backtest', {}).get('evaluation', {})
+        bt_cfg = cfg.get('backtest', {})
+        ev_cfg = bt_cfg.get('evaluation', {})
         self.ann_factor = int(ev_cfg.get('trading_days_per_year', 252))
         self.rfr = float(ev_cfg.get('risk_free_rate', 0.0))
+        self.exec_lag = int(bt_cfg.get('execution', {}).get('lag_days', 1))
 
     def _compute_rolling_betas(
         self, ohlcv_dict: dict[str, "pd.DataFrame"], window: int = 60
@@ -91,7 +103,7 @@ class BacktestEngine:
             return w_target
 
         beta_series = rolling_betas[sym]
-        loc = beta_series.index.get_indexer([dt], method='nearest')[0]
+        loc = beta_series.index.get_indexer([dt], method='ffill')[0]
         if loc < 0:
             return w_target
         beta_val = float(beta_series.iloc[loc])
@@ -122,6 +134,7 @@ class BacktestEngine:
         ohlcv_dict: dict[str, pd.DataFrame],
         vix_series: pd.Series | None = None,
         initial_equity: float = 1.0,
+        save_outputs: bool = True,
     ) -> BacktestResult:
         """
         Run the multi-asset backtest simulation.
@@ -133,6 +146,8 @@ class BacktestEngine:
                             SPY must be present for macro regime signals.
             vix_series:     VIX close values indexed by datetime (optional)
             initial_equity: starting portfolio value
+            save_outputs:   write CSV/JSON under <output_dir>/outputs/backtest.
+                            Pass False for ablations so nothing on disk is overwritten.
         """
         predictions_df = predictions_df.copy()
         predictions_df['date'] = pd.to_datetime(predictions_df['date'])
@@ -158,20 +173,16 @@ class BacktestEngine:
         w_prev = {sym: 0.0 for sym in symbols}   # per-symbol previous weight
         eq_records, pos_records = [], []
 
-        for dt in pred_dates:
-            date_preds = predictions_df[predictions_df['date'] == dt]
-            if len(date_preds) == 0:
-                continue
-
-            # macro signals for ADX override (SPY window)
-            loc_macro = macro_ohlcv.index.get_indexer([dt], method='nearest')[0]
+        for dt, date_preds in predictions_df.groupby('date', sort=True):
+            # macro signals for ADX override (SPY window). 'ffill' never looks past dt.
+            loc_macro = macro_ohlcv.index.get_indexer([dt], method='ffill')[0]
             signals = None
             if loc_macro >= 250:
                 win = macro_ohlcv.iloc[max(0, loc_macro - 250): loc_macro + 1]
                 vix_win = None
                 if vix_series is not None:
                     try:
-                        vix_win = vix_series.reindex(win.index, method='nearest').values
+                        vix_win = vix_series.reindex(win.index, method='ffill').values
                     except Exception:
                         pass
                 _, signals = identify_regime(
@@ -181,14 +192,15 @@ class BacktestEngine:
 
             # per-symbol overlay
             sym_strategy_rets, sym_weights, sym_underlying_rets = {}, {}, {}
+            sym_costs, sym_trades, sym_sigma, sym_pcrisis = {}, {}, {}, {}
 
             for _, pred_row in date_preds.iterrows():
                 sym = pred_row['symbol']
                 if sym not in ohlcv_dict:
                     continue
                 sym_ohlcv = ohlcv_dict[sym]
-                loc = sym_ohlcv.index.get_indexer([dt], method='nearest')[0]
-                if loc + 1 >= len(sym_ohlcv):
+                loc = sym_ohlcv.index.get_indexer([dt], method='ffill')[0]
+                if loc < 0 or loc + 1 >= len(sym_ohlcv):
                     continue
 
                 regime_probs = np.array(
@@ -216,14 +228,19 @@ class BacktestEngine:
                     w_target = w_prev[sym]
 
                 cost = self.overlay.transaction_cost(w_prev[sym], w_target)
-                next_ret = float(np.log(
-                    sym_ohlcv['close'].iloc[loc + 1] / sym_ohlcv['close'].iloc[loc]
-                ))
-                strategy_ret = w_prev[sym] * next_ret - cost
+                next_ret = float(
+                    sym_ohlcv['close'].iloc[loc + 1] / sym_ohlcv['close'].iloc[loc] - 1.0
+                )  # simple return, close t -> close t+1
+                w_held = w_prev[sym] if self.exec_lag >= 1 else w_target
+                strategy_ret = w_held * next_ret - cost
 
                 sym_strategy_rets[sym] = strategy_ret
                 sym_underlying_rets[sym] = next_ret
                 sym_weights[sym] = w_target
+                sym_costs[sym] = cost
+                sym_trades[sym] = abs(w_target - w_prev[sym])
+                sym_sigma[sym] = overlay_out['sigma_hat_ann']
+                sym_pcrisis[sym] = overlay_out['p_crisis']
                 w_prev[sym] = w_target
 
             if not sym_strategy_rets:
@@ -236,20 +253,8 @@ class BacktestEngine:
             equity *= (1.0 + portfolio_ret)
 
             regime_name = signals['regime_name'] if signals else 'unknown'
-            p_crisis = float(np.mean([
-                self.overlay.compute(
-                    self._calibrate_rv(float(r['rv_pred'])),
-                    np.array([float(r.get(f'p_regime_{k}', 1/6)) for k in range(6)], dtype=np.float32),
-                )['p_crisis']
-                for _, r in date_preds[date_preds['symbol'].isin(sym_strategy_rets)].iterrows()
-            ]))
-            sigma_hat = float(np.mean([
-                self.overlay.compute(
-                    self._calibrate_rv(float(r['rv_pred'])),
-                    np.array([float(r.get(f'p_regime_{k}', 1/6)) for k in range(6)], dtype=np.float32),
-                )['sigma_hat_ann']
-                for _, r in date_preds[date_preds['symbol'].isin(sym_strategy_rets)].iterrows()
-            ]))
+            p_crisis = float(np.mean(list(sym_pcrisis.values())))
+            sigma_hat = float(np.mean(list(sym_sigma.values())))
 
             eq_records.append({
                 'date': dt,
@@ -257,9 +262,8 @@ class BacktestEngine:
                 'weight': avg_weight,
                 'underlying_ret': avg_undl_ret,
                 'strategy_ret': portfolio_ret,
-                'cost': float(np.mean([
-                    self.overlay.transaction_cost(0.0, w) for w in sym_weights.values()
-                ])),
+                'cost': float(np.mean(list(sym_costs.values()))),      # realised, already in strategy_ret
+                'turnover': float(np.mean(list(sym_trades.values()))),  # mean |dw| per symbol
                 'drawdown': 0.0,
                 'regime_name': regime_name,
                 'sigma_hat': sigma_hat,
@@ -311,19 +315,34 @@ class BacktestEngine:
                 'avg_weight': round(float(ec_df[mask]['weight'].mean()), 4),
             }
         summary['per_regime'] = regime_summary
+        # turnover_ann (above) is computed on the cross-symbol AVERAGE weight, so buys and
+        # sells in different symbols net out; this one is the average per-symbol turnover.
+        summary['turnover_per_symbol_ann'] = round(float(ec_df['turnover'].mean() * self.ann_factor), 3)
+        summary['cost_drag_ann_pct'] = round(float(ec_df['cost'].mean() * self.ann_factor * 100), 3)
+        summary['execution_lag_days'] = self.exec_lag
 
         # equal-weight benchmark returns (average underlying return across all symbols each day)
         undl_rets = ec_df['underlying_ret'].values
-        bmark = compute_benchmark_metrics(undl_rets, self.overlay.sigma_target, self.rfr, self.ann_factor)
+        bmark = compute_benchmark_metrics(
+            undl_rets, self.overlay.sigma_target, self.rfr, self.ann_factor,
+            cost_rate=self.overlay.cost_bps,
+        )
+        if 'ret_SPY' in pos_df.columns and pos_df['ret_SPY'].notna().any():
+            spy_rets = pos_df['ret_SPY'].fillna(0.0).values
+            bmark['spy_buy_and_hold'] = compute_economic_metrics(
+                spy_rets, np.cumprod(1.0 + spy_rets),
+                risk_free_rate=self.rfr, ann_factor=self.ann_factor,
+            )
 
-        # save
-        ec_df.to_csv(self.out_root / 'equity_curve.csv')
-        pos_df.to_csv(self.out_root / 'position_history.csv', index=False)
+        if save_outputs:
+            self.out_root.mkdir(parents=True, exist_ok=True)
+            ec_df.to_csv(self.out_root / 'equity_curve.csv')
+            pos_df.to_csv(self.out_root / 'position_history.csv', index=False)
 
-        with open(self.out_root / 'summary.json', 'w') as f:
-            json.dump(summary, f, indent=2, default=str)
-        with open(self.out_root / 'benchmark_summary.json', 'w') as f:
-            json.dump(bmark, f, indent=2, default=str)
+            with open(self.out_root / 'summary.json', 'w') as f:
+                json.dump(summary, f, indent=2, default=str)
+            with open(self.out_root / 'benchmark_summary.json', 'w') as f:
+                json.dump(bmark, f, indent=2, default=str)
 
         logger.info(
             "Backtest done | Sharpe=%.3f | MaxDD=%.1f%% | AnnReturn=%.1f%% | Symbols=%d",
